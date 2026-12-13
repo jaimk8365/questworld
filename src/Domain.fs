@@ -144,7 +144,9 @@ type Prize =
       title: string
       icon: string
       cost: int
-      active: bool }
+      active: bool
+      // a reward a child asked for; only that child sees it (None = everyone)
+      forUser: string option }
 
 /// A child has spent coins on a prize; parent marks it given (or refunds).
 type Redemption =
@@ -173,6 +175,31 @@ type BoredDone =
       coins: int
       doneAt: string }
 
+/// One stretch of screen time. stop = None while it's running.
+type ScreenSession =
+    { id: string
+      userId: string
+      start: string          // yyyy-MM-dd HH:mm
+      stop: string option    // yyyy-MM-dd HH:mm
+      addedBy: string        // "child" | "parent"
+      deleted: bool
+      updatedAt: string }
+
+type ScreenLimit =
+    { userId: string
+      minutes: int }         // daily allowance
+
+/// A reward a child asks for. The parent says yes (and sets the coins) or no.
+type Wish =
+    { id: string
+      userId: string
+      title: string
+      icon: string
+      askedCoins: int
+      status: string         // "asked" | "yes" | "no"
+      prizeId: string option
+      askedAt: string }
+
 type AppData =
     { schemaVersion: int
       users: User list
@@ -188,7 +215,11 @@ type AppData =
       catalogRev: int option
       // "I'm bored!" button: finished challenges and when the button shows
       bored: BoredDone list option
-      boredWhen: string option } // "holidays" (default) | "weekends" | "always" | "off"
+      boredWhen: string option
+      // screen time + kids' own rewards
+      screen: ScreenSession list option
+      screenLimits: ScreenLimit list option
+      wishes: Wish list option } // "holidays" (default) | "weekends" | "always" | "off"
 
 /// Everything the UI needs to celebrate a completion.
 type CompletionOutcome =

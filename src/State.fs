@@ -16,12 +16,14 @@ type ChildTab =
     | ShopTab
     | ArcadeTab
     | BadgesTab
+    | ScreenTab
 
 type AdminTab =
     | OverviewTab
     | ApprovalsTab
     | BuilderTab
     | PrizesTab
+    | ScreensTab
     | SettingsTab
 
 type QuestForm =
@@ -99,6 +101,13 @@ type PrizeForm =
 
 let emptyPrizeForm = { title = ""; icon = "🎁"; cost = 40 }
 
+type WishForm = { title: string; icon: string; coins: int }
+let emptyWish = { title = ""; icon = "🎁"; coins = 30 }
+
+/// Parent adds screen time after the fact.
+type PastForm = { kid: string; startTime: string; minutes: int }
+let emptyPast = { kid = "u-thea"; startTime = "15:00"; minutes = 30 }
+
 type Celebration =
     { outcome: CompletionOutcome
       forUser: string }
@@ -143,7 +152,14 @@ type Model =
       // "I'm bored!" card on screen (transient)
       boredCard: string option
       boredSkips: string list
-      boredMessage: string option }
+      boredMessage: string option
+      // screen time + wishes (transient UI state)
+      nowTick: int
+      pastForm: PastForm
+      screenMessage: string option
+      wishForm: WishForm
+      wishMessage: string option
+      wishCosts: Map<string, int> }
 
 let currentUser (model: Model) : User option =
     model.currentUserId
@@ -165,6 +181,19 @@ type Msg =
     | BoredFinish
     | BoredClose
     | SetBoredWhen of string
+    | ScreenStart
+    | ScreenStop
+    | ScreenTick
+    | ScreenStartFor of string
+    | ScreenStopFor of string
+    | ScreenRemove of string
+    | ScreenLimitChanged of string * int
+    | PastChanged of PastForm
+    | ScreenAddPast
+    | WishChanged of WishForm
+    | AskWish
+    | WishCostChanged of string * int
+    | AnswerWish of string * bool
     | DismissCelebration
     | ApproveCompletion of QuestCompletion
     | ApproveAll
@@ -257,7 +286,13 @@ let init () : Model * Cmd<Msg> =
       notifySubscribed = Notifications.subscribedFor ()
       boredCard = None
       boredSkips = []
-      boredMessage = None },
+      boredMessage = None
+      nowTick = 0
+      pastForm = emptyPast
+      screenMessage = None
+      wishForm = emptyWish
+      wishMessage = None
+      wishCosts = Map.empty },
     (if syncToken = "" then Cmd.none else syncCmd syncToken data)
 
 // ------------------------------------------------------------------ update
@@ -308,7 +343,8 @@ let private updateCore (msg: Msg) (model: Model) : Model * Cmd<Msg> =
     | Logout ->
         { model with currentUserId = None; selectedProfile = None; celebration = None
                      arcadeGame = None; memoryGame = None; arcadeResult = None
-                     boredCard = None; boredSkips = []; boredMessage = None },
+                     boredCard = None; boredSkips = []; boredMessage = None
+                     wishMessage = None; screenMessage = None },
         Cmd.ofEffect (fun _ -> Storage.saveSession None)
 
     // -------------------------------------------------------- navigation
@@ -460,6 +496,54 @@ let private updateCore (msg: Msg) (model: Model) : Model * Cmd<Msg> =
     | SetBoredWhen w ->
         { model with data = { model.data with boredWhen = (if w = "holidays" then None else Some w) } }, Cmd.none
 
+    // ------------------------------------------------------ screen time
+    | ScreenStart ->
+        match model.currentUserId with
+        | Some uid -> { model with data = Screen.start model.data uid "child" DateTime.Now }, Cmd.none
+        | None -> model, Cmd.none
+    | ScreenStop ->
+        match model.currentUserId with
+        | Some uid -> { model with data = Screen.stop model.data uid DateTime.Now }, Cmd.none
+        | None -> model, Cmd.none
+    | ScreenTick -> { model with nowTick = model.nowTick + 1 }, Cmd.none
+    | ScreenStartFor uid -> { model with data = Screen.start model.data uid "parent" DateTime.Now }, Cmd.none
+    | ScreenStopFor uid -> { model with data = Screen.stop model.data uid DateTime.Now }, Cmd.none
+    | ScreenRemove sid -> { model with data = Screen.remove model.data sid DateTime.Now }, Cmd.none
+    | ScreenLimitChanged (uid, m) -> { model with data = Screen.setLimit model.data uid m }, Cmd.none
+    | PastChanged f -> { model with pastForm = f; screenMessage = None }, Cmd.none
+    | ScreenAddPast ->
+        let f = model.pastForm
+        let ok, h, m =
+            match f.startTime.Split(':') with
+            | [| a; b |] ->
+                match Int32.TryParse a, Int32.TryParse b with
+                | (true, h), (true, m) when h >= 0 && h < 24 && m >= 0 && m < 60 -> true, h, m
+                | _ -> false, 0, 0
+            | _ -> false, 0, 0
+        if not ok then { model with screenMessage = Some "Pick a start time." }, Cmd.none
+        elif f.minutes < 1 then { model with screenMessage = Some "Add at least 1 minute." }, Cmd.none
+        else
+            let now = DateTime.Now
+            let startAt = DateTime(now.Year, now.Month, now.Day, h, m, 0)
+            { model with data = Screen.addPast model.data f.kid startAt f.minutes now
+                         screenMessage = Some (sprintf "Added %s ✅" (Screen.label f.minutes)) }, Cmd.none
+
+    // ------------------------------------------------------ wishes
+    | WishChanged f -> { model with wishForm = f; wishMessage = None }, Cmd.none
+    | AskWish ->
+        match model.currentUserId with
+        | None -> model, Cmd.none
+        | Some uid ->
+            let f = model.wishForm
+            match askWish model.data uid f.title f.icon f.coins DateTime.Now with
+            | Ok d -> { model with data = d; wishForm = emptyWish; wishMessage = Some "💭 Sent to the Quest Master!" }, Cmd.none
+            | Error e -> { model with wishMessage = Some e }, Cmd.none
+    | WishCostChanged (wid, c) -> { model with wishCosts = model.wishCosts.Add(wid, c) }, Cmd.none
+    | AnswerWish (wid, yes) ->
+        let asked = wishesOf model.data |> List.tryFind (fun w -> w.id = wid) |> Option.map (fun w -> w.askedCoins) |> Option.defaultValue 30
+        let cost = model.wishCosts.TryFind wid |> Option.defaultValue asked
+        { model with data = answerWish model.data wid yes cost }, Cmd.none
+
     | ToggleSound ->
         let data' = { model.data with settings = { model.data.settings with soundOn = not model.data.settings.soundOn } }
         { model with data = data' }, persist data'
@@ -610,7 +694,8 @@ let private updateCore (msg: Msg) (model: Model) : Model * Cmd<Msg> =
                   title = f.title.Trim()
                   icon = (if f.icon.Trim() = "" then "🎁" else f.icon.Trim())
                   cost = f.cost
-                  active = true }
+                  active = true
+                  forUser = None }
             let data' = addPrize model.data prize
             { model with data = data'; prizeForm = emptyPrizeForm
                          prizeMessage = Some (sprintf "Prize “%s” added! ✅" prize.title) },
@@ -713,7 +798,7 @@ let private stampChanges (before: AppData) (after: AppData) : AppData =
             | Some o when o = c -> c
             | _ -> { c with updatedAt = Some now })
     let catalogChanged =
-        after.quests <> before.quests || prizesOf after <> prizesOf before || after.boredWhen <> before.boredWhen
+        after.quests <> before.quests || prizesOf after <> prizesOf before || after.boredWhen <> before.boredWhen || after.screenLimits <> before.screenLimits
     let rev = max (after.catalogRev |> Option.defaultValue 0) (before.catalogRev |> Option.defaultValue 0)
     { after with
         users = users
@@ -742,6 +827,12 @@ let update (msg: Msg) (model: Model) : Model * Cmd<Msg> =
 /// sync is configured).
 let subscribe (model: Model) : Sub<Msg> =
     [
+        if Screen.sessions model.data |> List.exists (fun s -> s.stop.IsNone) then
+            [ "screen-tick" ],
+            fun dispatch ->
+                let id = Browser.Dom.window.setInterval ((fun () -> dispatch ScreenTick), 20000)
+                { new System.IDisposable with
+                    member _.Dispose() = Browser.Dom.window.clearInterval id }
         match model.arcadeGame with
         | Some game when game.phase = Arcade.Flying ->
             [ "arcade-tick" ],

@@ -7,6 +7,7 @@
     <Compile Include="Domain.fs" />
     <Compile Include="Schedule.fs" />
     <Compile Include="Bored.fs" />
+    <Compile Include="Screen.fs" />
     <Compile Include="Merge.fs" />
     <Compile Include="Progression.fs" />
     <Compile Include="Auth.fs" />
@@ -23,6 +24,7 @@
     <Compile Include="Sounds.fs" />
     <Compile Include="State.fs" />
     <Compile Include="ViewShared.fs" />
+    <Compile Include="ViewScreen.fs" />
     <Compile Include="ViewLogin.fs" />
     <Compile Include="ViewArcade.fs" />
     <Compile Include="ViewChild.fs" />

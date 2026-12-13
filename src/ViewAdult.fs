@@ -38,6 +38,11 @@ let private kidCard (model: Model) (kid: User) =
                     Html.div [ prop.className "kid-stat"; prop.text (sprintf "✅ %d done today" doneToday) ]
                     Html.div [ prop.className "kid-stat"; prop.text (sprintf "⏳ %d waiting" pending) ]
                     Html.div [ prop.className "kid-stat"; prop.text (sprintf "🏅 %d badges" (List.length kid.badges)) ]
+                    let used = Screen.minutesToday model.data kid.id DateTime.Now
+                    let limit = Screen.limitFor model.data kid.id
+                    Html.div [ prop.className (if used > limit then "kid-stat st-over" else "kid-stat")
+                               prop.text (sprintf "📺 %s of %s%s" (Screen.label used) (Screen.label limit)
+                                            (if (Screen.running model.data kid.id).IsSome then " · on now" else "")) ]
                     match kid.arcade with
                     | Some a -> Html.div [ prop.className "kid-stat"; prop.text (sprintf "🎮 best %d" a.bestScore) ]
                     | None -> Html.none
@@ -157,6 +162,131 @@ let private redemptionQueue (model: Model) dispatch =
         ]
     ]
 
+let private field (label: string) (control: ReactElement) =
+    Html.label [
+        prop.className "field"
+        prop.children [ Html.span [ prop.className "field-label"; prop.text label ]; control ]
+    ]
+
+
+/// Kids' reward ideas waiting for a yes or no.
+let private wishQueue (model: Model) dispatch =
+    let asked = wishesOf model.data |> List.filter (fun w -> w.status = "asked")
+    if List.isEmpty asked then Html.none
+    else
+        Html.div [
+            prop.children [
+                Html.h3 [ prop.className "admin-title"; prop.text "💭 Reward wishes" ]
+                for w in asked do
+                    let child = model.data.users |> List.tryFind (fun u -> u.id = w.userId) |> Option.map (fun u -> u.displayName) |> Option.defaultValue "?"
+                    let cost = model.wishCosts.TryFind w.id |> Option.defaultValue w.askedCoins
+                    Html.div [
+                        prop.className "approval-row"
+                        prop.children [
+                            Html.div [
+                                prop.className "approval-info"
+                                prop.children [
+                                    Html.div [ prop.className "approval-title"; prop.text (sprintf "%s %s" w.icon w.title) ]
+                                    Html.div [ prop.className "approval-sub"; prop.text (sprintf "%s asked %s · thinks it's worth %d 🪙" child w.askedAt w.askedCoins) ]
+                                    Html.label [
+                                        prop.className "approval-sub"
+                                        prop.children [
+                                            Html.span [ prop.text "Coins: " ]
+                                            Html.input [ prop.className "input wish-cost"; prop.type' "number"; prop.min 1; prop.max 500; prop.value cost
+                                                         prop.onChange (fun (v: string) -> match Int32.TryParse v with
+                                                                                            | true, n -> dispatch (WishCostChanged (w.id, n))
+                                                                                            | _ -> ()) ]
+                                        ]
+                                    ]
+                                ]
+                            ]
+                            Html.div [
+                                prop.className "approval-actions"
+                                prop.children [
+                                    Html.button [ prop.className "btn btn-approve"; prop.text "Yes ✓"; prop.onClick (fun _ -> dispatch (AnswerWish (w.id, true))) ]
+                                    Html.button [ prop.className "btn btn-reject"; prop.text "No"; prop.onClick (fun _ -> dispatch (AnswerWish (w.id, false))) ]
+                                ]
+                            ]
+                        ]
+                    ]
+            ]
+        ]
+
+/// 📺 Screen time for every child: timer, limit, timeline, add time, week.
+let private screensTab (model: Model) dispatch =
+    let now = DateTime.Now
+    let today = now.ToString("yyyy-MM-dd")
+    let kids = model.data.users |> List.filter (fun u -> u.role = Child)
+    let f = model.pastForm
+    Html.div [
+        prop.className "admin-section"
+        prop.children [
+            Html.h3 [ prop.className "admin-title"; prop.text "📺 Screen time today" ]
+            for kid in kids do
+                let used = Screen.minutesToday model.data kid.id now
+                let limit = Screen.limitFor model.data kid.id
+                let sessions = Screen.onDay model.data kid.id today
+                Html.div [
+                    prop.className "admin-card st-admin"
+                    prop.children [
+                        Html.div [
+                            prop.className "st-top"
+                            prop.children [
+                                ViewScreen.ring used limit 130
+                                Html.div [
+                                    prop.className "st-controls"
+                                    prop.children [
+                                        Html.div [ prop.className "kid-name"; prop.text kid.displayName ]
+                                        Html.p [ prop.className "st-left"; prop.text (ViewScreen.leftText used limit) ]
+                                        match Screen.running model.data kid.id with
+                                        | Some s -> Html.button [ prop.className "btn st-stop"; prop.text (sprintf "⏹ Stop (since %s)" (Screen.clock s.start)); prop.onClick (fun _ -> dispatch (ScreenStopFor kid.id)) ]
+                                        | None -> Html.button [ prop.className "btn st-start"; prop.text "▶ Start for them"; prop.onClick (fun _ -> dispatch (ScreenStartFor kid.id)) ]
+                                        Html.label [
+                                            prop.className "st-limit-edit"
+                                            prop.children [
+                                                Html.span [ prop.text "Daily limit " ]
+                                                Html.select [
+                                                    prop.className "input"
+                                                    prop.value (string limit)
+                                                    prop.onChange (fun (v: string) -> dispatch (ScreenLimitChanged (kid.id, int v)))
+                                                    prop.children [ for m in [ 0; 30; 45; 60; 90; 120; 150; 180; 240 ] ->
+                                                                      Html.option [ prop.value (string m); prop.text (if m = 0 then "No limit" else Screen.label m) ] ]
+                                                ]
+                                            ]
+                                        ]
+                                    ]
+                                ]
+                            ]
+                        ]
+                        ViewScreen.timeline sessions now
+                        ViewScreen.sessionList sessions now (Some (fun id -> dispatch (ScreenRemove id)))
+                        ViewScreen.weekChart (Screen.week model.data kid.id now) limit
+                    ]
+                ]
+            Html.h3 [ prop.className "admin-title"; prop.text "➕ Add screen time they forgot to log" ]
+            Html.div [
+                prop.className "builder-form"
+                prop.children [
+                    field "Who" (Html.select [
+                        prop.className "input"; prop.value f.kid
+                        prop.onChange (fun (v: string) -> dispatch (PastChanged { f with kid = v }))
+                        prop.children [ for k in kids -> Html.option [ prop.value k.id; prop.text k.displayName ] ] ])
+                    field "Started at (today)" (Html.input [
+                        prop.className "input"; prop.type' "time"; prop.value f.startTime
+                        prop.onChange (fun (v: string) -> dispatch (PastChanged { f with startTime = v })) ])
+                    field "How long" (Html.select [
+                        prop.className "input"; prop.value (string f.minutes)
+                        prop.onChange (fun (v: string) -> dispatch (PastChanged { f with minutes = int v }))
+                        prop.children [ for m in [ 10; 15; 20; 30; 45; 60; 90; 120 ] -> Html.option [ prop.value (string m); prop.text (Screen.label m) ] ] ])
+                    match model.screenMessage with
+                    | Some m -> Html.div [ prop.className "builder-message"; prop.text m ]
+                    | None -> Html.none
+                    Html.button [ prop.className "btn btn-primary"; prop.text "Add it"; prop.onClick (fun _ -> dispatch ScreenAddPast) ]
+                ]
+            ]
+        ]
+    ]
+
 let private approvalsTab (model: Model) dispatch =
     let pending = pendingApprovals model.data
     Html.div [
@@ -205,6 +335,7 @@ let private approvalsTab (model: Model) dispatch =
                         ]
                     ]
                 ]
+            wishQueue model dispatch
             redemptionQueue model dispatch
         ]
     ]
@@ -299,12 +430,6 @@ let private prizesTab (model: Model) dispatch =
     ]
 
 // --------------------------------------------------------------- builder
-
-let private field (label: string) (control: ReactElement) =
-    Html.label [
-        prop.className "field"
-        prop.children [ Html.span [ prop.className "field-label"; prop.text label ]; control ]
-    ]
 
 let private questTypeName = function
     | Daily -> "Daily" | Weekly -> "Weekly" | Behaviour -> "Behaviour" | Chore -> "Chore" | Bonus -> "Bonus"
@@ -663,11 +788,13 @@ let view (model: Model) (user: User) dispatch =
                     let pendingCount =
                         (pendingApprovals model.data |> List.length)
                         + (pendingRedemptions model.data |> List.length)
+                        + (wishesOf model.data |> List.filter (fun w -> w.status = "asked") |> List.length)
                     for (tab, label) in
                         [ OverviewTab, "Overview"
                           ApprovalsTab, (if pendingCount > 0 then sprintf "Approvals (%d)" pendingCount else "Approvals")
                           BuilderTab, "Quests"
                           PrizesTab, "Prizes"
+                          ScreensTab, "Screen time"
                           SettingsTab, "Settings" ] do
                         Html.button [
                             prop.className (if tab = model.adminTab then "tab-btn active" else "tab-btn")
@@ -684,6 +811,7 @@ let view (model: Model) (user: User) dispatch =
                     | ApprovalsTab -> approvalsTab model dispatch
                     | BuilderTab -> builderTab model dispatch
                     | PrizesTab -> prizesTab model dispatch
+                    | ScreensTab -> screensTab model dispatch
                     | SettingsTab -> settingsTab model dispatch
                 ]
             ]

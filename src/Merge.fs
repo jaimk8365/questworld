@@ -6,6 +6,8 @@
 ///  • redemptions  — union by id; a settled one (fulfilled/cancelled) wins
 ///  • arcadeScores — union by (user, game, week), keeping the max score
 ///  • bored        — union by id (finished "I'm bored!" challenges)
+///  • screen       — union by id; newer updatedAt wins (stopped/deleted on ties)
+///  • wishes       — union by id; an answered wish beats an open one
 ///  • quests+prizes— taken wholesale from the higher catalogRev, so parent
 ///                   edits (and deletions) propagate cleanly
 /// The merge is idempotent and symmetric, so devices converge no matter
@@ -93,6 +95,27 @@ let private mergeBored (xs: BoredDone list) (ys: BoredDone list) : BoredDone lis
     let seen = xs |> List.map (fun b -> b.id) |> Set.ofList
     xs @ (ys |> List.filter (fun y -> not (seen.Contains y.id)))
 
+let private mergeScreen (xs: ScreenSession list) (ys: ScreenSession list) : ScreenSession list =
+    let ofY = ys |> List.map (fun s -> s.id, s) |> Map.ofList
+    let merged =
+        xs |> List.map (fun x ->
+            match ofY.TryFind x.id with
+            | Some y when y.updatedAt > x.updatedAt -> y
+            | Some y when y.updatedAt = x.updatedAt && (y.deleted || (y.stop.IsSome && x.stop.IsNone)) -> y
+            | _ -> x)
+    let seen = merged |> List.map (fun s -> s.id) |> Set.ofList
+    merged @ (ys |> List.filter (fun y -> not (seen.Contains y.id)))
+
+let private mergeWishes (xs: Wish list) (ys: Wish list) : Wish list =
+    let ofY = ys |> List.map (fun w -> w.id, w) |> Map.ofList
+    let merged =
+        xs |> List.map (fun x ->
+            match ofY.TryFind x.id with
+            | Some y when x.status = "asked" && y.status <> "asked" -> y
+            | _ -> x)
+    let seen = merged |> List.map (fun w -> w.id) |> Set.ofList
+    merged @ (ys |> List.filter (fun y -> not (seen.Contains y.id)))
+
 let mergeData (a: AppData) (b: AppData) : AppData =
     let revA = a.catalogRev |> Option.defaultValue 0
     let revB = b.catalogRev |> Option.defaultValue 0
@@ -103,6 +126,9 @@ let mergeData (a: AppData) (b: AppData) : AppData =
         quests = catalogSource.quests
         prizes = catalogSource.prizes
         boredWhen = catalogSource.boredWhen
+        screenLimits = catalogSource.screenLimits
+        screen = Some (mergeScreen (a.screen |> Option.defaultValue []) (b.screen |> Option.defaultValue []))
+        wishes = Some (mergeWishes (a.wishes |> Option.defaultValue []) (b.wishes |> Option.defaultValue []))
         bored = Some (mergeBored (a.bored |> Option.defaultValue []) (b.bored |> Option.defaultValue []))
         catalogRev = Some (max revA revB)
         redemptions =

@@ -439,7 +439,7 @@ let main _ =
          check "deleted prize is gone" (prizesOf deleted |> List.forall (fun p -> p.id <> "p-latebed"))
      | Error e -> check (sprintf "latebed redeem failed: %s" e) false)
     // custom prize creation
-    let custom = { id = "p-custom"; title = "Ice cream trip"; icon = "🍦"; cost = 80; active = true }
+    let custom = { id = "p-custom"; title = "Ice cream trip"; icon = "🍦"; cost = 80; active = true; forUser = None }
     check "parent can add a prize" (activePrizes (addPrize pData custom) |> List.exists (fun p -> p.id = "p-custom"))
 
     section "Sync merge engine"
@@ -675,6 +675,58 @@ let main _ =
          let b, _ = Bored.finish data0 "u-levi" "b-yoga" hol
          let m = Merge.mergeData a b
          (m.bored |> Option.defaultValue [] |> List.length) = 2 && m = Merge.mergeData m m)
+
+    section "Screen time"
+    let t0 = DateTime(2026, 12, 14, 15, 5, 0)
+    let s1 = Screen.start data0 "u-thea" "child" t0
+    check "start makes a running timer" ((Screen.running s1 "u-thea").IsSome)
+    check "starting twice doesn't double up" (Screen.start s1 "u-thea" "child" (t0.AddMinutes 5.0) = s1)
+    check "running time counts up to now" (Screen.minutesToday s1 "u-thea" (t0.AddMinutes 12.0) = 12)
+    let s2 = Screen.stop s1 "u-thea" (t0.AddMinutes 35.0)
+    check "stop records 35 min" (Screen.minutesToday s2 "u-thea" (t0.AddHours 3.0) = 35 && (Screen.running s2 "u-thea").IsNone)
+    check "times are kept for the timeline"
+        (match Screen.onDay s2 "u-thea" "2026-12-14" with [ x ] -> Screen.clock x.start = "3:05pm" && (x.stop |> Option.map Screen.clock) = Some "3:40pm" | _ -> false)
+    check "one child's time isn't another's" (Screen.minutesToday s2 "u-levi" t0 = 0)
+    let s3 = Screen.addPast s2 "u-thea" (DateTime(2026, 12, 14, 7, 0, 0)) 45 t0
+    check "parent can add forgotten time" (Screen.minutesToday s3 "u-thea" (t0.AddHours 1.0) = 80)
+    let sid = (Screen.onDay s3 "u-thea" "2026-12-14" |> List.head).id
+    check "removing a stretch takes it off" (Screen.minutesToday (Screen.remove s3 sid t0) "u-thea" (t0.AddHours 1.0) = 35)
+    let forgot = Screen.stop (Screen.start data0 "u-levi" "child" t0) "u-levi" (t0.AddHours 9.0)
+    check "a forgotten timer stops at 4 hours" (Screen.minutesOn forgot "u-levi" "2026-12-14" (t0.AddHours 9.0) = 240)
+    check "default limit is 1 hour" (Screen.limitFor data0 "u-thea" = 60)
+    check "limit can be changed per child" (Screen.limitFor (Screen.setLimit data0 "u-levi" 90) "u-levi" = 90 && Screen.limitFor (Screen.setLimit data0 "u-levi" 90) "u-thea" = 60)
+    check "week has 7 days ending today" (let w = Screen.week s3 "u-thea" t0 in List.length w = 7 && fst (List.last w) = "2026-12-14" && snd (List.last w) = 80)
+    check "labels read nicely" (Screen.label 45 = "45 min" && Screen.label 60 = "1 hr" && Screen.label 95 = "1 hr 35 min")
+    check "screen time survives saving" (match deserializeData (serializeData s3) with Ok r -> r = s3 | Error _ -> false)
+    check "sync: a stopped timer beats the still-running copy"
+        (let m = Merge.mergeData s1 s2 in (Screen.running m "u-thea").IsNone && Screen.minutesToday m "u-thea" (t0.AddHours 3.0) = 35)
+    check "sync: both kids' time is kept"
+        (let a = Screen.addPast data0 "u-thea" t0 20 t0
+         let b = Screen.addPast data0 "u-levi" t0 30 t0
+         let m = Merge.mergeData a b
+         Screen.minutesToday m "u-thea" (t0.AddHours 1.0) = 20 && Screen.minutesToday m "u-levi" (t0.AddHours 1.0) = 30)
+
+    section "Kids' own rewards"
+    let wOk = match askWish data0 "u-thea" "Trip to the pool" "🏊" 60 t0 with Ok d -> d | Error e -> failwith e
+    let wish = wishesOf wOk |> List.head
+    check "a child can ask for a reward" (wish.status = "asked" && wish.askedCoins = 60 && wish.title = "Trip to the pool")
+    check "empty idea is refused" (match askWish data0 "u-thea" "  " "🎁" 10 t0 with Error _ -> true | Ok _ -> false)
+    check "silly coin amounts are refused" (match askWish data0 "u-thea" "x" "🎁" 0 t0 with Error _ -> true | Ok _ -> false)
+    let three = [ 1 .. 3 ] |> List.fold (fun d i -> match askWish d "u-levi" (sprintf "Idea %d" i) "🎁" 10 (t0.AddSeconds (float i)) with Ok d' -> d' | Error _ -> d) data0
+    check "only 3 open wishes at a time" (match askWish three "u-levi" "Idea 4" "🎁" 10 (t0.AddSeconds 9.0) with Error _ -> true | Ok _ -> false)
+    let yes = answerWish wOk wish.id true 80
+    let made = prizesOf yes |> List.tryFind (fun p -> Some p.id = (wishesOf yes |> List.head).prizeId)
+    check "yes makes a prize at the parent's price" (match made with Some p -> p.cost = 80 && p.forUser = Some "u-thea" && p.title = "Trip to the pool" | None -> false)
+    check "the prize is only for that child" (prizesFor yes "u-thea" |> List.exists (fun p -> p.title = "Trip to the pool") && not (prizesFor yes "u-levi" |> List.exists (fun p -> p.title = "Trip to the pool")))
+    let richLevi = { yes with users = yes.users |> List.map (fun u -> if u.id = "u-levi" then { u with coins = 500 } else u) }
+    check "another child can't buy it" (match redeemPrize richLevi "u-levi" made.Value.id t0 with Error _ -> true | Ok _ -> false)
+    check "answering twice does nothing" (answerWish yes wish.id false 0 = yes)
+    check "no just closes the wish" ((wishesOf (answerWish wOk wish.id false 0) |> List.head).status = "no" && prizesOf (answerWish wOk wish.id false 0) = prizesOf wOk)
+    check "sync: an answered wish beats the open copy" ((wishesOf (Merge.mergeData wOk yes) |> List.head).status = "yes")
+    let oldSave2 = (serializeData data0).Replace(",\"screen\":[]", "").Replace(",\"screenLimits\":null", "").Replace(",\"wishes\":[]", "").Replace(",\"forUser\":null", "")
+    check "saves from before this update still load"
+        (match deserializeData oldSave2 with Ok r -> Screen.limitFor r "u-thea" = 60 && (prizesOf r |> List.forall (fun p -> p.forUser.IsNone)) | Error e -> (printfn "  %s" e; false))
+    check "old save really had the new fields removed" (not (oldSave2.Contains "\"screen\":") && not (oldSave2.Contains "forUser") && not (oldSave2.Contains "wishes"))
 
     // -------------------------------------------------------------- done
     printfn "\n=========================="

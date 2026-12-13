@@ -652,3 +652,55 @@ body {
 .bored-close { background: transparent; color: #666; }
 @keyframes bored-pop { from { transform: scale(.85) rotate(-3deg); opacity: 0; } to { transform: none; opacity: 1; } }
 @media (prefers-reduced-motion: reduce) { .bored-btn, .bored-deal { animation: none; } }
+
+/* ---------- 📺 Screen time ---------- */
+.screen-tab { display: flex; flex-direction: column; gap: 12px; }
+.st-top { display: flex; gap: 22px; align-items: center; flex-wrap: wrap; }
+.st-ring { border-radius: 50%; display: grid; place-items: center; flex: none; transition: background .6s; }
+.st-ring-hole { width: 76%; height: 76%; border-radius: 50%; background: #fff; display: flex; flex-direction: column; align-items: center; justify-content: center; box-shadow: inset 0 2px 6px rgba(0,0,0,.08); }
+.st-ring-big { font-size: 1.6rem; font-weight: 800; color: #2a1a3a; line-height: 1.1; text-align: center; }
+.st-ring-small { font-size: .9rem; font-weight: 700; color: #777; }
+.st-admin .st-ring-big { font-size: 1.15rem; }
+.st-controls { display: flex; flex-direction: column; gap: 8px; flex: 1; min-width: 220px; }
+.st-left { margin: 0; font-size: 1.2rem; font-weight: 800; }
+.st-since { margin: 0; color: #666; font-weight: 600; }
+.st-start, .st-stop { min-height: 60px; font-size: 1.2rem; font-weight: 800; border-radius: 18px; }
+.st-start { background: #43a047; color: #fff; }
+.st-stop { background: #e53935; color: #fff; animation: st-pulse 2s ease-in-out infinite; }
+@keyframes st-pulse { 50% { box-shadow: 0 0 0 8px rgba(229,57,53,.18); } }
+.st-timeline { margin: 4px 0 2px; }
+.st-track { position: relative; height: 34px; border-radius: 12px; background: repeating-linear-gradient(90deg, #f1eef6 0 calc(100%/16 - 1px), #e2dcec calc(100%/16 - 1px) calc(100%/16)); overflow: hidden; }
+.st-block { position: absolute; top: 4px; bottom: 4px; border-radius: 8px; background: linear-gradient(180deg, #7e57c2, #5e35b1); }
+.st-block.live { background: linear-gradient(180deg, #ef5350, #e53935); }
+.st-now { position: absolute; top: 0; bottom: 0; width: 3px; background: #1e88e5; border-radius: 2px; }
+.st-hours { position: relative; height: 18px; font-size: .78rem; font-weight: 700; color: #777; }
+.st-hours span { position: absolute; transform: translateX(-10%); }
+.st-list { display: flex; flex-direction: column; gap: 6px; }
+.st-row { display: flex; align-items: center; gap: 10px; background: #fff; border-radius: 14px; padding: 8px 12px; box-shadow: 0 2px 0 rgba(0,0,0,.06); flex-wrap: wrap; }
+.st-times { font-weight: 800; font-variant-numeric: tabular-nums; }
+.st-mins { margin-left: auto; font-weight: 800; color: #5e35b1; }
+.st-by { font-size: .8rem; color: #888; font-weight: 700; }
+.st-del { min-width: 40px; }
+.st-week { position: relative; display: grid; grid-template-columns: repeat(7, 1fr); gap: 8px; height: 190px; padding-top: 6px; }
+.st-col { display: flex; flex-direction: column; align-items: center; gap: 4px; min-width: 0; }
+.st-val { font-size: .75rem; font-weight: 800; color: #555; white-space: nowrap; }
+.st-barbox { flex: 1; width: 70%; display: flex; align-items: flex-end; background: #f1eef6; border-radius: 10px; overflow: hidden; }
+.st-bar { width: 100%; border-radius: 10px 10px 0 0; min-height: 2px; transition: height .5s; }
+.st-day { font-size: .85rem; font-weight: 800; color: #555; }
+.st-barbox { position: relative; }
+.st-lim { position: absolute; left: 0; right: 0; border-top: 2px dashed #e53935; z-index: 1; }
+.st-week-key { margin: 0; font-size: .8rem; font-weight: 700; color: #e53935; }
+.st-limit-edit { display: flex; align-items: center; gap: 8px; font-weight: 700; }
+.st-admin { display: flex; flex-direction: column; gap: 10px; margin-bottom: 18px; background: #fff; border-radius: 20px; padding: 16px; box-shadow: 0 3px 0 rgba(0,0,0,.06); }
+.st-admin .st-ring-small { font-size: .72rem; text-align: center; padding: 0 6px; }
+.kid-stat.st-over { color: #e53935; font-weight: 800; }
+/* ---------- 💭 Wishes ---------- */
+.wish-card { margin-top: 18px; display: flex; flex-direction: column; gap: 10px; background: #fffdf3; border: 3px dashed #ffca28; border-radius: 20px; padding: 14px 16px; }
+.wish-icons { display: flex; flex-wrap: wrap; gap: 6px; }
+.wish-icon { font-size: 1.6rem; width: 52px; height: 52px; border-radius: 14px; border: 2px solid #eee; background: #fff; cursor: pointer; }
+.wish-icon.on { border-color: #ffb300; background: #fff3c4; transform: scale(1.08); }
+.wish-coins { display: flex; align-items: center; gap: 10px; font-weight: 700; flex-wrap: wrap; }
+.wish-row { display: flex; justify-content: space-between; gap: 10px; background: #fff; border-radius: 12px; padding: 8px 12px; font-weight: 700; flex-wrap: wrap; }
+.wish-status.yes { color: #2e7d32; } .wish-status.no { color: #888; } .wish-status.asked { color: #ef6c00; }
+.wish-cost { width: 90px; display: inline-block; }
+@media (prefers-reduced-motion: reduce) { .st-stop { animation: none; } }
