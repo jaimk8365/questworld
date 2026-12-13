@@ -136,4 +136,6 @@ let seedData : AppData =
       arcadeScores = Some []
       prizes = Some seedPrizes
       redemptions = Some []
-      catalogRev = Some 0 }
+      catalogRev = Some 0
+      bored = Some []
+      boredWhen = None }

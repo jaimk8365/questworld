@@ -85,6 +85,26 @@ let private scoreboard (model: Model) =
         ]
     ]
 
+/// What the kids did when they were bored today.
+let private boredToday (model: Model) =
+    let today = DateTime.Now.ToString("yyyy-MM-dd")
+    let done' = model.data.bored |> Option.defaultValue [] |> List.filter (fun b -> b.day = today)
+    if List.isEmpty done' then Html.none
+    else
+        let name id = model.data.users |> List.tryFind (fun u -> u.id = id) |> Option.map (fun u -> u.displayName) |> Option.defaultValue "?"
+        Html.div [
+            prop.className "admin-card"
+            prop.children [
+                Html.h3 [ prop.className "admin-title"; prop.text "🥱 Boredom busted today" ]
+                for b in done' do
+                    match Bored.tryIdea b.ideaId with
+                    | Some i ->
+                        Html.p [ prop.text (sprintf "%s %s · %s%s · 🪙 %d" i.icon i.title (name b.userId)
+                                                (if b.teamWith.IsSome then " (team-up)" else "") b.coins) ]
+                    | None -> Html.none
+            ]
+        ]
+
 let private overviewTab (model: Model) =
     let kids = model.data.users |> List.filter (fun u -> u.role = Child)
     Html.div [
@@ -92,6 +112,7 @@ let private overviewTab (model: Model) =
         prop.children [
             Html.h3 [ prop.className "admin-title"; prop.text "Children's progress" ]
             Html.div [ prop.className "kid-grid"; prop.children (kids |> List.map (kidCard model)) ]
+            boredToday model
             scoreboard model
         ]
     ]
@@ -496,6 +517,25 @@ let private settingsTab (model: Model) dispatch =
                     ]
                 ]
             ]
+            Html.div [
+                prop.className "settings-row"
+                prop.children [
+                    Html.span [ prop.text "🥱 \"I'm bored!\" button shows" ]
+                    Html.select [
+                        prop.className "input"
+                        prop.value (Bored.whenRule model.data)
+                        prop.onChange (fun (v: string) -> dispatch (SetBoredWhen v))
+                        prop.children [
+                            Html.option [ prop.value "holidays"; prop.text "School holidays" ]
+                            Html.option [ prop.value "weekends"; prop.text "Holidays + weekends" ]
+                            Html.option [ prop.value "always"; prop.text "Every day" ]
+                            Html.option [ prop.value "off"; prop.text "Off" ]
+                        ]
+                    ]
+                ]
+            ]
+            Html.p [ prop.className "builder-message"
+                     prop.text (sprintf "Each challenge pays %d coins (%d each for team-ups). Only the first %d a day pay, so it stays about fun." Bored.soloCoins Bored.teamCoins Bored.dailyPaid) ]
             Html.h3 [ prop.className "admin-title"; prop.text "Change a password" ]
             Html.div [
                 prop.className "builder-form"

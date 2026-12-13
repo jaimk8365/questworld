@@ -163,6 +163,16 @@ type ArcadeScore =
       score: int
       weekKey: string }
 
+/// An "I'm bored!" challenge a child finished. Team challenges record one per child.
+type BoredDone =
+    { id: string          // idea|user|day, so the same challenge only pays once a day
+      ideaId: string
+      userId: string
+      day: string         // yyyy-MM-dd
+      teamWith: string option
+      coins: int
+      doneAt: string }
+
 type AppData =
     { schemaVersion: int
       users: User list
@@ -175,7 +185,10 @@ type AppData =
       redemptions: Redemption list option
       // bumped on any quest/prize admin edit; sync takes the catalog
       // (quests + prizes) wholesale from the higher revision
-      catalogRev: int option }
+      catalogRev: int option
+      // "I'm bored!" button: finished challenges and when the button shows
+      bored: BoredDone list option
+      boredWhen: string option } // "holidays" (default) | "weekends" | "always" | "off"
 
 /// Everything the UI needs to celebrate a completion.
 type CompletionOutcome =

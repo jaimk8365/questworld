@@ -5,6 +5,7 @@
 ///                   higher status breaks ties (Completed > Pending > Rejected)
 ///  • redemptions  — union by id; a settled one (fulfilled/cancelled) wins
 ///  • arcadeScores — union by (user, game, week), keeping the max score
+///  • bored        — union by id (finished "I'm bored!" challenges)
 ///  • quests+prizes— taken wholesale from the higher catalogRev, so parent
 ///                   edits (and deletions) propagate cleanly
 /// The merge is idempotent and symmetric, so devices converge no matter
@@ -88,6 +89,10 @@ let private mergeScores (xs: ArcadeScore list) (ys: ArcadeScore list) : ArcadeSc
     let seen = merged |> List.map scoreKey |> Set.ofList
     merged @ (ys |> List.filter (fun y -> not (seen.Contains (scoreKey y))))
 
+let private mergeBored (xs: BoredDone list) (ys: BoredDone list) : BoredDone list =
+    let seen = xs |> List.map (fun b -> b.id) |> Set.ofList
+    xs @ (ys |> List.filter (fun y -> not (seen.Contains y.id)))
+
 let mergeData (a: AppData) (b: AppData) : AppData =
     let revA = a.catalogRev |> Option.defaultValue 0
     let revB = b.catalogRev |> Option.defaultValue 0
@@ -97,6 +102,8 @@ let mergeData (a: AppData) (b: AppData) : AppData =
         completions = mergeCompletions (a.completions) (b.completions)
         quests = catalogSource.quests
         prizes = catalogSource.prizes
+        boredWhen = catalogSource.boredWhen
+        bored = Some (mergeBored (a.bored |> Option.defaultValue []) (b.bored |> Option.defaultValue []))
         catalogRev = Some (max revA revB)
         redemptions =
             Some (mergeRedemptions

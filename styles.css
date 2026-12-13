@@ -621,3 +621,34 @@ body {
   .profile-card { width: 44%; min-width: 150px; }
   .celebration-card { padding: 22px 16px; }
 }
+
+/* ---------- I'm bored! ---------- */
+.bored-card { margin: 0 0 18px; }
+.bored-btn {
+  width: 100%; border: 0; border-radius: 22px; padding: 18px 20px; cursor: pointer;
+  background: linear-gradient(135deg, #ffd54a, #ff8a65 55%, #ba68c8); color: #2a1a3a;
+  box-shadow: 0 5px 0 rgba(0,0,0,.15); display: flex; flex-direction: column; align-items: center; gap: 4px;
+  animation: bored-wiggle 4s ease-in-out infinite;
+}
+.bored-btn:active { transform: translateY(3px); box-shadow: 0 2px 0 rgba(0,0,0,.15); }
+.bored-big { font-size: 1.7rem; font-weight: 800; }
+.bored-sub { font-size: 1rem; font-weight: 700; opacity: .85; }
+@keyframes bored-wiggle { 0%, 90%, 100% { transform: rotate(0); } 93% { transform: rotate(-1.5deg); } 96% { transform: rotate(1.5deg); } }
+.bored-msg { margin: 10px 0 0; font-weight: 800; text-align: center; font-size: 1.1rem; }
+.bored-tally { margin: 6px 0 0; text-align: center; font-weight: 700; opacity: .8; }
+.bored-deal {
+  border-radius: 22px; padding: 18px 20px; background: #fff8e1; border: 3px dashed #ffb300; text-align: center;
+  animation: bored-pop .35s ease-out;
+}
+.bored-deal.team { background: #e8f5e9; border-color: #43a047; }
+.bored-kind { font-weight: 800; font-size: .95rem; opacity: .85; }
+.bored-icon { font-size: 3.4rem; line-height: 1.1; margin: 6px 0; }
+.bored-deal h2 { margin: 0 0 6px; font-size: 1.5rem; color: #2a1a3a; }
+.bored-how { margin: 0 0 8px; font-size: 1.1rem; color: #3a3a3a; }
+.bored-meta { margin: 0 0 12px; font-weight: 700; color: #5a5a5a; }
+.bored-actions { display: flex; gap: 10px; flex-wrap: wrap; justify-content: center; }
+.bored-actions .btn { min-height: 52px; }
+.bored-spin { background: #ede7f6; color: #4527a0; }
+.bored-close { background: transparent; color: #666; }
+@keyframes bored-pop { from { transform: scale(.85) rotate(-3deg); opacity: 0; } to { transform: none; opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .bored-btn, .bored-deal { animation: none; } }

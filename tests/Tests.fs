@@ -634,6 +634,48 @@ let main _ =
     let oldJson = (serializeData data0).Replace("\"schedule\":null,", "").Replace("\"checking\":null,", "")
     check "a save from before this update still loads" (match deserializeData oldJson with Ok r -> r.quests.Length = data0.quests.Length | Error e -> (printfn "  %s" e; false))
 
+    section "I'm bored! button"
+    let hol = DateTime(2026, 12, 14, 10, 0, 0)    // Mon, QLD summer holidays
+    let schoolDay = DateTime(2027, 2, 2, 10, 0, 0) // Tue, school term
+    let sat = DateTime(2027, 2, 6, 10, 0, 0)
+    check "on in the school holidays by default" (Bored.isOn data0 hol)
+    check "off on a school day by default" (not (Bored.isOn data0 schoolDay))
+    check "'holidays + weekends' shows on a term Saturday" (Bored.isOn { data0 with boredWhen = Some "weekends" } sat)
+    check "'off' hides it even in the holidays" (not (Bored.isOn { data0 with boredWhen = Some "off" } hol))
+    check "there are lots of ideas, all with unique ids" (List.length Bored.ideas >= 40 && (Bored.ideas |> List.distinctBy (fun i -> i.id) |> List.length) = List.length Bored.ideas)
+    check "every kind of idea is there" ([ "Create"; "Brain"; "Move"; "Build"; "Kind"; "Explore" ] |> List.forall (fun k -> Bored.ideas |> List.exists (fun i -> i.kind = k)))
+    let brng = Random(7)
+    check "no team-ups when there's no one to team up with"
+        ([ 1 .. 200 ] |> List.forall (fun _ -> not (Bored.pick brng data0 "u-thea" hol [] false).team))
+    check "a skipped idea isn't dealt again" ([ 1 .. 200 ] |> List.forall (fun _ -> (Bored.pick brng data0 "u-thea" hol [ "b-comic" ] true).id <> "b-comic"))
+    let thea0 = data0.users |> List.find (fun u -> u.id = "u-thea")
+    let levi0 = data0.users |> List.find (fun u -> u.id = "u-levi")
+    let dSolo, cSolo = Bored.finish data0 "u-thea" "b-comic" hol
+    let thea1 = dSolo.users |> List.find (fun u -> u.id = "u-thea")
+    check "solo challenge pays the child" (cSolo = Bored.soloCoins && thea1.coins = thea0.coins + Bored.soloCoins && thea1.xp = thea0.xp + Bored.soloXp)
+    check "solo challenge doesn't pay the sibling" ((dSolo.users |> List.find (fun u -> u.id = "u-levi")).coins = levi0.coins)
+    let dAgain, cAgain = Bored.finish dSolo "u-thea" "b-comic" hol
+    check "the same challenge only pays once a day" (cAgain = 0 && dAgain = dSolo)
+    let dTeam, cTeam = Bored.finish data0 "u-levi" "b-fort" hol
+    let levi2 = dTeam.users |> List.find (fun u -> u.id = "u-levi")
+    let thea2 = dTeam.users |> List.find (fun u -> u.id = "u-thea")
+    check "team-up pays BOTH kids" (cTeam = Bored.teamCoins && levi2.coins = levi0.coins + Bored.teamCoins && thea2.coins = thea0.coins + Bored.teamCoins)
+    check "team-up is recorded for both" ((Bored.doneToday dTeam "u-thea" hol |> List.map (fun b -> b.ideaId)) = [ "b-fort" ])
+    let after3 =
+        [ "b-comic"; "b-monster"; "b-song" ] |> List.fold (fun d id -> fst (Bored.finish d "u-thea" id hol)) data0
+    let d4, c4 = Bored.finish after3 "u-thea" "b-yoga" hol
+    check "only the first 3 a day pay" (c4 = 0 && Bored.paidLeft after3 "u-thea" hol = 0)
+    check "the 4th is still recorded (for bragging)" (Bored.doneToday d4 "u-thea" hol |> List.length = 4)
+    check "next day pays again" (snd (Bored.finish d4 "u-thea" "b-yoga" (hol.AddDays 1.0)) = Bored.soloCoins)
+    check "bored records survive saving" (match deserializeData (serializeData dTeam) with Ok r -> r = dTeam | Error _ -> false)
+    let oldSave = (serializeData data0).Replace(",\"bored\":[]", "").Replace(",\"boredWhen\":null", "")
+    check "a save from before this update still loads" (match deserializeData oldSave with Ok r -> Bored.isOn r hol | Error e -> (printfn "  %s" e; false))
+    check "sync merge keeps both devices' bored records"
+        (let a, _ = Bored.finish data0 "u-thea" "b-comic" hol
+         let b, _ = Bored.finish data0 "u-levi" "b-yoga" hol
+         let m = Merge.mergeData a b
+         (m.bored |> Option.defaultValue [] |> List.length) = 2 && m = Merge.mergeData m m)
+
     // -------------------------------------------------------------- done
     printfn "\n=========================="
     printfn "Passed: %d  Failed: %d" passed failed

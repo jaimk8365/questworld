@@ -66,6 +66,56 @@ let private questCard (theme: ProfileTheme) (quest: Quest, status: QuestStatus) 
         ]
     ]
 
+/// "I'm bored!" — big button on holidays; deals a challenge card.
+let private boredSection (model: Model) (user: User) dispatch =
+    if not (Bored.isOn model.data DateTime.Now) then Html.none
+    else
+        let doneToday = Bored.doneToday model.data user.id DateTime.Now
+        Html.section [
+            prop.className "bored-card"
+            prop.children [
+                match model.boredCard |> Option.bind Bored.tryIdea with
+                | None ->
+                    Html.button [
+                        prop.className "bored-btn"
+                        prop.onClick (fun _ -> dispatch BoredOpen)
+                        prop.children [
+                            Html.span [ prop.className "bored-big"; prop.text "🥱 I'm bored!" ]
+                            Html.span [ prop.className "bored-sub"; prop.text "Tap for a surprise challenge" ]
+                        ]
+                    ]
+                    match model.boredMessage with
+                    | Some m -> Html.p [ prop.className "bored-msg"; prop.text m ]
+                    | None -> Html.none
+                    if not (List.isEmpty doneToday) then
+                        Html.p [ prop.className "bored-tally"
+                                 prop.text (sprintf "⭐ %d boredom buster%s today" (List.length doneToday) (if List.length doneToday = 1 then "" else "s")) ]
+                | Some i ->
+                    Html.div [
+                        prop.className (if i.team then "bored-deal team" else "bored-deal")
+                        prop.children [
+                            Html.div [ prop.className "bored-kind"; prop.text (Bored.kindLabel i.kind + (if i.team then " · 🤝 Team-up!" else "")) ]
+                            Html.div [ prop.className "bored-icon"; prop.text i.icon ]
+                            Html.h2 [ prop.text i.title ]
+                            Html.p [ prop.className "bored-how"; prop.text i.howTo ]
+                            Html.p [ prop.className "bored-meta"
+                                     prop.text (sprintf "⏱️ about %d min · 🪙 %d coins%s" i.minutes
+                                                  (if i.team then Bored.teamCoins else Bored.soloCoins)
+                                                  (if i.team then " each when you do it together" else "")) ]
+                            Html.div [
+                                prop.className "bored-actions"
+                                prop.children [
+                                    Html.button [ prop.className "btn done-btn"; prop.text (if i.team then "We did it! 🎉" else "I did it! 🎉"); prop.onClick (fun _ -> dispatch BoredFinish) ]
+                                    if List.length model.boredSkips < 3 then
+                                        Html.button [ prop.className "btn bored-spin"; prop.text (sprintf "🎲 Another one (%d left)" (3 - List.length model.boredSkips)); prop.onClick (fun _ -> dispatch BoredSpin) ]
+                                    Html.button [ prop.className "btn bored-close"; prop.text "Not now"; prop.onClick (fun _ -> dispatch BoredClose) ]
+                                ]
+                            ]
+                        ]
+                    ]
+            ]
+        ]
+
 let private questsTab (model: Model) (user: User) dispatch =
     let quests = questsForUser model.data user.id DateTime.Now
     let featured = featuredMissions model.data user.id DateTime.Now
@@ -91,6 +141,7 @@ let private questsTab (model: Model) (user: User) dispatch =
                     ]
                 ]
             | None -> Html.none
+            boredSection model user dispatch
             Html.section [
                 prop.className "adventure-card"
                 prop.children [

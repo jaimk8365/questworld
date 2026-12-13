@@ -139,7 +139,11 @@ type Model =
       // push notifications (per-device)
       notifyTarget: string       // profile this device should get alerts for
       notifyStatus: string option
-      notifySubscribed: string option }
+      notifySubscribed: string option
+      // "I'm bored!" card on screen (transient)
+      boredCard: string option
+      boredSkips: string list
+      boredMessage: string option }
 
 let currentUser (model: Model) : User option =
     model.currentUserId
@@ -156,6 +160,11 @@ type Msg =
     | ChildTabChanged of ChildTab
     | AdminTabChanged of AdminTab
     | CompleteQuest of string
+    | BoredOpen
+    | BoredSpin
+    | BoredFinish
+    | BoredClose
+    | SetBoredWhen of string
     | DismissCelebration
     | ApproveCompletion of QuestCompletion
     | ApproveAll
@@ -245,7 +254,10 @@ let init () : Model * Cmd<Msg> =
       syncStatus = (if syncToken = "" then None else Some "Syncing…")
       notifyTarget = "u-thea"
       notifyStatus = None
-      notifySubscribed = Notifications.subscribedFor () },
+      notifySubscribed = Notifications.subscribedFor ()
+      boredCard = None
+      boredSkips = []
+      boredMessage = None },
     (if syncToken = "" then Cmd.none else syncCmd syncToken data)
 
 // ------------------------------------------------------------------ update
@@ -295,7 +307,8 @@ let private updateCore (msg: Msg) (model: Model) : Model * Cmd<Msg> =
 
     | Logout ->
         { model with currentUserId = None; selectedProfile = None; celebration = None
-                     arcadeGame = None; memoryGame = None; arcadeResult = None },
+                     arcadeGame = None; memoryGame = None; arcadeResult = None
+                     boredCard = None; boredSkips = []; boredMessage = None },
         Cmd.ofEffect (fun _ -> Storage.saveSession None)
 
     // -------------------------------------------------------- navigation
@@ -413,6 +426,40 @@ let private updateCore (msg: Msg) (model: Model) : Model * Cmd<Msg> =
         { model with data = data' }, persist data'
 
     // ----------------------------------------------------------- settings
+    // ------------------------------------------------------ I'm bored!
+    | BoredOpen ->
+        match model.currentUserId with
+        | None -> model, Cmd.none
+        | Some uid ->
+            let canTeam = not (List.isEmpty (Bored.teammates model.data uid))
+            let i = Bored.pick rng model.data uid DateTime.Now [] canTeam
+            { model with boredCard = Some i.id; boredSkips = [ i.id ]; boredMessage = None }, Cmd.none
+
+    | BoredSpin ->
+        match model.currentUserId with
+        | Some uid when List.length model.boredSkips < 3 ->
+            let canTeam = not (List.isEmpty (Bored.teammates model.data uid))
+            let i = Bored.pick rng model.data uid DateTime.Now model.boredSkips canTeam
+            { model with boredCard = Some i.id; boredSkips = i.id :: model.boredSkips }, Cmd.none
+        | _ -> model, Cmd.none
+
+    | BoredFinish ->
+        match model.currentUserId, model.boredCard |> Option.bind Bored.tryIdea with
+        | Some uid, Some i ->
+            let data', coins = Bored.finish model.data uid i.id DateTime.Now
+            let msg =
+                if coins > 0 && i.team then sprintf "🎉 Team win! +%d coins each. Awesome teamwork!" coins
+                elif coins > 0 then sprintf "🎉 Boredom busted! +%d coins" coins
+                else "🎉 Boredom busted! (Coins are done for today, but that was still awesome.)"
+            { model with data = data'; boredCard = None; boredSkips = []; boredMessage = Some msg }, Cmd.none
+        | _ -> model, Cmd.none
+
+    | BoredClose ->
+        { model with boredCard = None; boredSkips = []; boredMessage = None }, Cmd.none
+
+    | SetBoredWhen w ->
+        { model with data = { model.data with boredWhen = (if w = "holidays" then None else Some w) } }, Cmd.none
+
     | ToggleSound ->
         let data' = { model.data with settings = { model.data.settings with soundOn = not model.data.settings.soundOn } }
         { model with data = data' }, persist data'
@@ -666,7 +713,7 @@ let private stampChanges (before: AppData) (after: AppData) : AppData =
             | Some o when o = c -> c
             | _ -> { c with updatedAt = Some now })
     let catalogChanged =
-        after.quests <> before.quests || prizesOf after <> prizesOf before
+        after.quests <> before.quests || prizesOf after <> prizesOf before || after.boredWhen <> before.boredWhen
     let rev = max (after.catalogRev |> Option.defaultValue 0) (before.catalogRev |> Option.defaultValue 0)
     { after with
         users = users
