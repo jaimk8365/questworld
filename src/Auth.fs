@@ -37,11 +37,12 @@ let login (users: User list) (username: string) (password: string) : Result<User
         else Error "That secret word isn't right — try again!"
 
 let changePassword (data: AppData) (userId: string) (newPassword: string) : Result<AppData, string> =
-    if newPassword.Trim().Length < 3 then
-        Error "Password must be at least 3 characters."
-    else
-        match data.users |> List.tryFind (fun u -> u.id = userId) with
-        | None -> Error "User not found."
-        | Some user ->
+    match data.users |> List.tryFind (fun u -> u.id = userId) with
+    | None -> Error "User not found."
+    | Some user ->
+        let minLength = if user.role = Parent then 6 else 4
+        if newPassword.Trim().Length < minLength then
+            Error (sprintf "Password must be at least %d characters." minLength)
+        else
             let updated = { user with passwordHash = hashPassword user.username (newPassword.Trim()) }
             Ok { data with users = data.users |> List.map (fun u -> if u.id = userId then updated else u) }

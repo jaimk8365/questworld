@@ -247,7 +247,8 @@ let main _ =
     let custom =
         { id = "q-custom"; title = "Water plants"; description = ""; icon = "🪴"
           questType = Chore; reward = { xp = 20; coins = 5 }; assignedTo = [ "u-thea" ]
-          recurrence = EveryDay; requiresApproval = false; active = true }
+          recurrence = EveryDay; requiresApproval = false; active = true
+          schedule = None; checking = None }
     let dAdd = addQuest data0 custom
     check "quest builder adds quest" (dAdd.quests |> List.exists (fun q -> q.id = "q-custom"))
     check "new quest visible to assignee" (questsForUser dAdd "u-thea" monday |> List.exists (fun (q, _) -> q.id = "q-custom"))
@@ -438,7 +439,7 @@ let main _ =
          check "deleted prize is gone" (prizesOf deleted |> List.forall (fun p -> p.id <> "p-latebed"))
      | Error e -> check (sprintf "latebed redeem failed: %s" e) false)
     // custom prize creation
-    let custom = { id = "p-custom"; title = "Ice cream trip"; icon = "🍦"; cost = 80; active = true }
+    let custom = { id = "p-custom"; title = "Ice cream trip"; icon = "🍦"; cost = 80; active = true; forUser = None }
     check "parent can add a prize" (activePrizes (addPrize pData custom) |> List.exists (fun p -> p.id = "p-custom"))
 
     section "Sync merge engine"
@@ -540,6 +541,192 @@ let main _ =
         (match deserializeSession (serializeSession session) with Ok s -> s = session | Error _ -> false)
     check "corrupt JSON is rejected gracefully"
         (match deserializeData "{ not json" with Error _ -> true | Ok _ -> false)
+
+    section "Scheduling: calendar-style quests"
+    let baseQ =
+        { id = "q-base"; title = "Water plants"; description = ""; icon = "🪴"
+          questType = Chore; reward = { xp = 20; coins = 5 }; assignedTo = [ "u-thea" ]
+          recurrence = EveryDay; requiresApproval = false; active = true
+          schedule = None; checking = None }
+    let d (y: int, m: int, dd: int) = DateTime(y, m, dd)
+    check "QLD holidays: 20 Dec 2026 is a school holiday" (Schedule.isSchoolHoliday (d (2026, 12, 20)))
+    check "QLD holidays: Fri 11 Dec 2026 is a school day" (not (Schedule.isSchoolHoliday (d (2026, 12, 11))))
+    check "QLD holidays: 26 Jan 2027 still holidays, 27 Jan back at school"
+        (Schedule.isSchoolHoliday (d (2027, 1, 26)) && not (Schedule.isSchoolHoliday (d (2027, 1, 27))))
+    check "QLD holidays: Easter break 2026 and 2027" (Schedule.isSchoolHoliday (d (2026, 4, 3)) && Schedule.isSchoolHoliday (d (2027, 4, 11)) && not (Schedule.isSchoolHoliday (d (2027, 4, 12))))
+    let sched days start = Some { startDate = start; time = None; days = days }
+    let withSched days start = { baseQ with id = "q-s"; schedule = sched days start }
+    let shown q date = Schedule.isScheduledOn q date
+    let school = withSched SchoolDays "2026-11-01"
+    check "school days: Thu 10 Dec (term) shown" (shown school (d (2026, 12, 10)))
+    check "school days: Sat 5 Dec hidden" (not (shown school (d (2026, 12, 5))))
+    check "school days: Mon 14 Dec (holidays) hidden" (not (shown school (d (2026, 12, 14))))
+    let wknd = withSched Weekends "2026-11-01"
+    check "weekends: Saturday shown, Monday hidden" (shown wknd (d (2026, 12, 5)) && not (shown wknd (d (2026, 12, 7))))
+    let hols = withSched SchoolHolidays "2026-11-01"
+    check "school holidays: Mon 14 Dec shown, Thu 10 Dec hidden" (shown hols (d (2026, 12, 14)) && not (shown hols (d (2026, 12, 10))))
+    let picked = withSched (PickDays [ 0; 2 ]) "2026-11-01"
+    check "pick days: Monday and Wednesday only" (shown picked (d (2026, 12, 7)) && shown picked (d (2026, 12, 9)) && not (shown picked (d (2026, 12, 8))))
+    let later = withSched AllDays "2026-12-20"
+    check "starts on its start date, not before" (not (shown later (d (2026, 12, 19))) && shown later (d (2026, 12, 20)))
+    check "old quests without a schedule always show" (shown baseQ (d (2026, 12, 5)))
+    let dSched = addQuest data0 school
+    check "questsForUser hides a school-days quest in the holidays"
+        (not (questsForUser dSched "u-thea" (d (2026, 12, 14)) |> List.exists (fun (q, _) -> q.id = "q-s")))
+    check "questsForUser shows it on a school day"
+        (questsForUser dSched "u-thea" (d (2026, 12, 10)) |> List.exists (fun (q, _) -> q.id = "q-s"))
+    let oneOff = { baseQ with id = "q-once"; recurrence = OnceOff; schedule = Some { startDate = "2026-12-14"; time = Some "16:00"; days = AllDays } }
+    check "one-off quest shows from its date" (shown oneOff (d (2026, 12, 14)) && not (shown oneOff (d (2026, 12, 13))))
+    check "time shows as 4:00pm" (Schedule.timeLabel oneOff = Some "4:00pm")
+
+    section "Checking: auto, spot check, parent"
+    let auto = { baseQ with id = "q-auto"; requiresApproval = true; checking = Some AutoApprove }
+    let dA, _ = markDone (addQuest data0 auto) "u-thea" "q-auto" monday rng
+    check "auto-approve completes straight away" (statusFor dA "u-thea" auto monday = Completed)
+    let parent = { baseQ with id = "q-parent"; requiresApproval = false; checking = Some ParentChecks }
+    let dP, _ = markDone (addQuest data0 parent) "u-thea" "q-parent" monday rng
+    check "I-check-it waits for a parent" (statusFor dP "u-thea" parent monday = PendingApproval)
+    let legacy = { baseQ with id = "q-legacy"; requiresApproval = true; checking = None }
+    let dL, _ = markDone (addQuest data0 legacy) "u-thea" "q-legacy" monday rng
+    check "old quests still use their approval tick" (statusFor dL "u-thea" legacy monday = PendingApproval)
+    let spot = { baseQ with id = "q-spot"; checking = Some SpotCheck }
+    let checks = [ for i in 0 .. 199 -> Schedule.needsApproval spot "u-thea" (sprintf "2026-%02d-%02d" (1 + i / 28) (1 + i % 28)) ]
+    let asked = checks |> List.filter id |> List.length
+    check (sprintf "spot check asks about 1 in 5 (%d of 200)" asked) (asked >= 20 && asked <= 70)
+    check "spot check gives the same answer on every device"
+        (Schedule.needsApproval spot "u-thea" "2026-12-14" = Schedule.needsApproval spot "u-thea" "2026-12-14")
+
+    section "Approve all"
+    let pq1 = { baseQ with id = "q-p1"; checking = Some ParentChecks; reward = { xp = 10; coins = 4 } }
+    let pq2 = { baseQ with id = "q-p2"; checking = Some ParentChecks; reward = { xp = 10; coins = 6 }; assignedTo = [ "u-thea"; "u-levi" ] }
+    let dQ = addQuest (addQuest data0 pq1) pq2
+    let dQ1, _ = markDone dQ "u-thea" "q-p1" monday rng
+    let dQ2, _ = markDone dQ1 "u-thea" "q-p2" monday rng
+    let dQ3, _ = markDone dQ2 "u-levi" "q-p2" monday rng
+    check "three waiting" (List.length (pendingApprovals dQ3) = 3)
+    let coinsOf dd uid = (dd.users |> List.find (fun u -> u.id = uid)).coins
+    let dAll, outcomes = approveAll dQ3 rng
+    check "approve all clears the list" (List.isEmpty (pendingApprovals dAll))
+    check "approve all pays everyone" (coinsOf dAll "u-thea" = coinsOf dQ3 "u-thea" + 10 && coinsOf dAll "u-levi" = coinsOf dQ3 "u-levi" + 6)
+    check "approve all reports each one" (List.length outcomes = 3)
+
+    section "Editing quests"
+    let dE = addQuest data0 baseQ
+    let dE1, _ = markDone dE "u-thea" "q-base" monday rng
+    let edited = { baseQ with title = "Water the veggie patch"; schedule = sched Weekends "2026-12-01"; reward = { xp = 30; coins = 7 } }
+    let dE2 = updateQuest dE1 edited
+    let q' = dE2.quests |> List.find (fun q -> q.id = "q-base")
+    check "edit changes title, reward and schedule" (q'.title = "Water the veggie patch" && q'.reward.coins = 7 && q'.schedule = edited.schedule)
+    check "edit keeps the quest in the same place" (List.length dE2.quests = List.length dE.quests)
+    check "edit keeps past completions" (List.length dE2.completions = List.length dE1.completions)
+    check "editing an unknown quest changes nothing" (updateQuest dE { baseQ with id = "nope" } = dE)
+
+    section "Safer passwords"
+    let parentId = (data0.users |> List.find (fun u -> u.role = Parent)).id
+    check "parent password needs 6 characters" (match changePassword data0 parentId "abc12" with Error _ -> true | Ok _ -> false)
+    check "parent password of 6 is fine" (match changePassword data0 parentId "abc123" with Ok _ -> true | Error _ -> false)
+    check "kids' passwords need 4 characters" (match changePassword data0 "u-thea" "abc" with Error _ -> true | Ok _ -> false)
+
+    section "Saving: new quest settings round-trip, old saves still load"
+    let rich = addQuest (addQuest data0 oneOff) { picked with checking = Some SpotCheck }
+    check "schedule and checking survive saving"
+        (match deserializeData (serializeData rich) with Ok r -> r = rich | Error _ -> false)
+    let oldJson = (serializeData data0).Replace("\"schedule\":null,", "").Replace("\"checking\":null,", "")
+    check "a save from before this update still loads" (match deserializeData oldJson with Ok r -> r.quests.Length = data0.quests.Length | Error e -> (printfn "  %s" e; false))
+
+    section "I'm bored! button"
+    let hol = DateTime(2026, 12, 14, 10, 0, 0)    // Mon, QLD summer holidays
+    let schoolDay = DateTime(2027, 2, 2, 10, 0, 0) // Tue, school term
+    let sat = DateTime(2027, 2, 6, 10, 0, 0)
+    check "on in the school holidays by default" (Bored.isOn data0 hol)
+    check "off on a school day by default" (not (Bored.isOn data0 schoolDay))
+    check "'holidays + weekends' shows on a term Saturday" (Bored.isOn { data0 with boredWhen = Some "weekends" } sat)
+    check "'off' hides it even in the holidays" (not (Bored.isOn { data0 with boredWhen = Some "off" } hol))
+    check "there are lots of ideas, all with unique ids" (List.length Bored.ideas >= 40 && (Bored.ideas |> List.distinctBy (fun i -> i.id) |> List.length) = List.length Bored.ideas)
+    check "every kind of idea is there" ([ "Create"; "Brain"; "Move"; "Build"; "Kind"; "Explore" ] |> List.forall (fun k -> Bored.ideas |> List.exists (fun i -> i.kind = k)))
+    let brng = Random(7)
+    check "no team-ups when there's no one to team up with"
+        ([ 1 .. 200 ] |> List.forall (fun _ -> not (Bored.pick brng data0 "u-thea" hol [] false).team))
+    check "a skipped idea isn't dealt again" ([ 1 .. 200 ] |> List.forall (fun _ -> (Bored.pick brng data0 "u-thea" hol [ "b-comic" ] true).id <> "b-comic"))
+    let thea0 = data0.users |> List.find (fun u -> u.id = "u-thea")
+    let levi0 = data0.users |> List.find (fun u -> u.id = "u-levi")
+    let dSolo, cSolo = Bored.finish data0 "u-thea" "b-comic" hol
+    let thea1 = dSolo.users |> List.find (fun u -> u.id = "u-thea")
+    check "solo challenge pays the child" (cSolo = Bored.soloCoins && thea1.coins = thea0.coins + Bored.soloCoins && thea1.xp = thea0.xp + Bored.soloXp)
+    check "solo challenge doesn't pay the sibling" ((dSolo.users |> List.find (fun u -> u.id = "u-levi")).coins = levi0.coins)
+    let dAgain, cAgain = Bored.finish dSolo "u-thea" "b-comic" hol
+    check "the same challenge only pays once a day" (cAgain = 0 && dAgain = dSolo)
+    let dTeam, cTeam = Bored.finish data0 "u-levi" "b-fort" hol
+    let levi2 = dTeam.users |> List.find (fun u -> u.id = "u-levi")
+    let thea2 = dTeam.users |> List.find (fun u -> u.id = "u-thea")
+    check "team-up pays BOTH kids" (cTeam = Bored.teamCoins && levi2.coins = levi0.coins + Bored.teamCoins && thea2.coins = thea0.coins + Bored.teamCoins)
+    check "team-up is recorded for both" ((Bored.doneToday dTeam "u-thea" hol |> List.map (fun b -> b.ideaId)) = [ "b-fort" ])
+    let after3 =
+        [ "b-comic"; "b-monster"; "b-song" ] |> List.fold (fun d id -> fst (Bored.finish d "u-thea" id hol)) data0
+    let d4, c4 = Bored.finish after3 "u-thea" "b-yoga" hol
+    check "only the first 3 a day pay" (c4 = 0 && Bored.paidLeft after3 "u-thea" hol = 0)
+    check "the 4th is still recorded (for bragging)" (Bored.doneToday d4 "u-thea" hol |> List.length = 4)
+    check "next day pays again" (snd (Bored.finish d4 "u-thea" "b-yoga" (hol.AddDays 1.0)) = Bored.soloCoins)
+    check "bored records survive saving" (match deserializeData (serializeData dTeam) with Ok r -> r = dTeam | Error _ -> false)
+    let oldSave = (serializeData data0).Replace(",\"bored\":[]", "").Replace(",\"boredWhen\":null", "")
+    check "a save from before this update still loads" (match deserializeData oldSave with Ok r -> Bored.isOn r hol | Error e -> (printfn "  %s" e; false))
+    check "sync merge keeps both devices' bored records"
+        (let a, _ = Bored.finish data0 "u-thea" "b-comic" hol
+         let b, _ = Bored.finish data0 "u-levi" "b-yoga" hol
+         let m = Merge.mergeData a b
+         (m.bored |> Option.defaultValue [] |> List.length) = 2 && m = Merge.mergeData m m)
+
+    section "Screen time"
+    let t0 = DateTime(2026, 12, 14, 15, 5, 0)
+    let s1 = Screen.start data0 "u-thea" "child" t0
+    check "start makes a running timer" ((Screen.running s1 "u-thea").IsSome)
+    check "starting twice doesn't double up" (Screen.start s1 "u-thea" "child" (t0.AddMinutes 5.0) = s1)
+    check "running time counts up to now" (Screen.minutesToday s1 "u-thea" (t0.AddMinutes 12.0) = 12)
+    let s2 = Screen.stop s1 "u-thea" (t0.AddMinutes 35.0)
+    check "stop records 35 min" (Screen.minutesToday s2 "u-thea" (t0.AddHours 3.0) = 35 && (Screen.running s2 "u-thea").IsNone)
+    check "times are kept for the timeline"
+        (match Screen.onDay s2 "u-thea" "2026-12-14" with [ x ] -> Screen.clock x.start = "3:05pm" && (x.stop |> Option.map Screen.clock) = Some "3:40pm" | _ -> false)
+    check "one child's time isn't another's" (Screen.minutesToday s2 "u-levi" t0 = 0)
+    let s3 = Screen.addPast s2 "u-thea" (DateTime(2026, 12, 14, 7, 0, 0)) 45 t0
+    check "parent can add forgotten time" (Screen.minutesToday s3 "u-thea" (t0.AddHours 1.0) = 80)
+    let sid = (Screen.onDay s3 "u-thea" "2026-12-14" |> List.head).id
+    check "removing a stretch takes it off" (Screen.minutesToday (Screen.remove s3 sid t0) "u-thea" (t0.AddHours 1.0) = 35)
+    let forgot = Screen.stop (Screen.start data0 "u-levi" "child" t0) "u-levi" (t0.AddHours 9.0)
+    check "a forgotten timer stops at 4 hours" (Screen.minutesOn forgot "u-levi" "2026-12-14" (t0.AddHours 9.0) = 240)
+    check "default limit is 1 hour" (Screen.limitFor data0 "u-thea" = 60)
+    check "limit can be changed per child" (Screen.limitFor (Screen.setLimit data0 "u-levi" 90) "u-levi" = 90 && Screen.limitFor (Screen.setLimit data0 "u-levi" 90) "u-thea" = 60)
+    check "week has 7 days ending today" (let w = Screen.week s3 "u-thea" t0 in List.length w = 7 && fst (List.last w) = "2026-12-14" && snd (List.last w) = 80)
+    check "labels read nicely" (Screen.label 45 = "45 min" && Screen.label 60 = "1 hr" && Screen.label 95 = "1 hr 35 min")
+    check "screen time survives saving" (match deserializeData (serializeData s3) with Ok r -> r = s3 | Error _ -> false)
+    check "sync: a stopped timer beats the still-running copy"
+        (let m = Merge.mergeData s1 s2 in (Screen.running m "u-thea").IsNone && Screen.minutesToday m "u-thea" (t0.AddHours 3.0) = 35)
+    check "sync: both kids' time is kept"
+        (let a = Screen.addPast data0 "u-thea" t0 20 t0
+         let b = Screen.addPast data0 "u-levi" t0 30 t0
+         let m = Merge.mergeData a b
+         Screen.minutesToday m "u-thea" (t0.AddHours 1.0) = 20 && Screen.minutesToday m "u-levi" (t0.AddHours 1.0) = 30)
+
+    section "Kids' own rewards"
+    let wOk = match askWish data0 "u-thea" "Trip to the pool" "🏊" 60 t0 with Ok d -> d | Error e -> failwith e
+    let wish = wishesOf wOk |> List.head
+    check "a child can ask for a reward" (wish.status = "asked" && wish.askedCoins = 60 && wish.title = "Trip to the pool")
+    check "empty idea is refused" (match askWish data0 "u-thea" "  " "🎁" 10 t0 with Error _ -> true | Ok _ -> false)
+    check "silly coin amounts are refused" (match askWish data0 "u-thea" "x" "🎁" 0 t0 with Error _ -> true | Ok _ -> false)
+    let three = [ 1 .. 3 ] |> List.fold (fun d i -> match askWish d "u-levi" (sprintf "Idea %d" i) "🎁" 10 (t0.AddSeconds (float i)) with Ok d' -> d' | Error _ -> d) data0
+    check "only 3 open wishes at a time" (match askWish three "u-levi" "Idea 4" "🎁" 10 (t0.AddSeconds 9.0) with Error _ -> true | Ok _ -> false)
+    let yes = answerWish wOk wish.id true 80
+    let made = prizesOf yes |> List.tryFind (fun p -> Some p.id = (wishesOf yes |> List.head).prizeId)
+    check "yes makes a prize at the parent's price" (match made with Some p -> p.cost = 80 && p.forUser = Some "u-thea" && p.title = "Trip to the pool" | None -> false)
+    check "the prize is only for that child" (prizesFor yes "u-thea" |> List.exists (fun p -> p.title = "Trip to the pool") && not (prizesFor yes "u-levi" |> List.exists (fun p -> p.title = "Trip to the pool")))
+    let richLevi = { yes with users = yes.users |> List.map (fun u -> if u.id = "u-levi" then { u with coins = 500 } else u) }
+    check "another child can't buy it" (match redeemPrize richLevi "u-levi" made.Value.id t0 with Error _ -> true | Ok _ -> false)
+    check "answering twice does nothing" (answerWish yes wish.id false 0 = yes)
+    check "no just closes the wish" ((wishesOf (answerWish wOk wish.id false 0) |> List.head).status = "no" && prizesOf (answerWish wOk wish.id false 0) = prizesOf wOk)
+    check "sync: an answered wish beats the open copy" ((wishesOf (Merge.mergeData wOk yes) |> List.head).status = "yes")
+    let oldSave2 = (serializeData data0).Replace(",\"screen\":[]", "").Replace(",\"screenLimits\":null", "").Replace(",\"wishes\":[]", "").Replace(",\"forUser\":null", "")
+    check "saves from before this update still load"
+        (match deserializeData oldSave2 with Ok r -> Screen.limitFor r "u-thea" = 60 && (prizesOf r |> List.forall (fun p -> p.forUser.IsNone)) | Error e -> (printfn "  %s" e; false))
+    check "old save really had the new fields removed" (not (oldSave2.Contains "\"screen\":") && not (oldSave2.Contains "forUser") && not (oldSave2.Contains "wishes"))
 
     // -------------------------------------------------------------- done
     printfn "\n=========================="

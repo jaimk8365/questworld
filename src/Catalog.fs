@@ -91,7 +91,8 @@ let private q id title desc icon qtype xp coins assignees recurrence approval =
     { id = id; title = title; description = desc; icon = icon
       questType = qtype; reward = { xp = xp; coins = coins }
       assignedTo = assignees; recurrence = recurrence
-      requiresApproval = approval; active = true }
+      requiresApproval = approval; active = true
+      schedule = None; checking = None }
 
 let bothKids = [ "u-thea"; "u-levi" ]
 
@@ -122,9 +123,9 @@ let seedQuests : Quest list =
 
 /// Example real-world prizes — the parent edits these in the Prizes tab.
 let seedPrizes : Prize list =
-    [ { id = "p-screen";  title = "30 mins extra screen time"; icon = "📺"; cost = 40; active = true }
-      { id = "p-dinner";  title = "Choose Friday dinner";      icon = "🍕"; cost = 60; active = true }
-      { id = "p-latebed"; title = "Stay up 30 mins later";     icon = "🌙"; cost = 50; active = true } ]
+    [ { id = "p-screen";  title = "30 mins extra screen time"; icon = "📺"; cost = 40; active = true; forUser = None }
+      { id = "p-dinner";  title = "Choose Friday dinner";      icon = "🍕"; cost = 60; active = true; forUser = None }
+      { id = "p-latebed"; title = "Stay up 30 mins later";     icon = "🌙"; cost = 50; active = true; forUser = None } ]
 
 let seedData : AppData =
     { schemaVersion = 1
@@ -135,4 +136,9 @@ let seedData : AppData =
       arcadeScores = Some []
       prizes = Some seedPrizes
       redemptions = Some []
-      catalogRev = Some 0 }
+      catalogRev = Some 0
+      bored = Some []
+      boredWhen = None
+      screen = Some []
+      screenLimits = None
+      wishes = Some [] }

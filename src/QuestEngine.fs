@@ -37,7 +37,7 @@ let statusFor (data: AppData) (userId: string) (quest: Quest) (today: DateTime) 
 /// Active quests assigned to a user, with their status for the current period.
 let questsForUser (data: AppData) (userId: string) (today: DateTime) =
     data.quests
-    |> List.filter (fun q -> q.active && q.assignedTo |> List.contains userId)
+    |> List.filter (fun q -> q.active && q.assignedTo |> List.contains userId && Schedule.isScheduledOn q today)
     |> List.map (fun q -> q, statusFor data userId q today)
 
 let pendingApprovals (data: AppData) =
@@ -148,7 +148,7 @@ let markDone (data: AppData) (userId: string) (questId: string) (today: DateTime
             let others =
                 data.completions
                 |> List.filter (fun c -> not (c.questId = quest.id && c.userId = userId && c.periodKey = key))
-            if quest.requiresApproval then
+            if Schedule.needsApproval quest userId key then
                 let data' = { data with completions = completion PendingApproval :: others }
                 data', Some { quest = quest; reward = quest.reward; loot = None
                               levelBefore = 0; levelAfter = 0; newBadges = []
@@ -178,6 +178,15 @@ let approve (data: AppData) (completion: QuestCompletion) (rng: Random) : AppDat
                     else c)
             let data', outcome = grantRewards { data with completions = updated } completion.userId quest rng
             data', Some outcome
+
+/// Parent approves everything waiting, in one go.
+let approveAll (data: AppData) (rng: Random) : AppData * CompletionOutcome list =
+    pendingApprovals data
+    |> List.fold (fun (d, outs) (c, _) ->
+        match approve d c rng with
+        | d', Some o -> d', o :: outs
+        | d', None -> d', outs) (data, [])
+    |> fun (d, outs) -> d, List.rev outs
 
 /// Parent rejects — marked Rejected (not deleted, so sync can't resurrect
 /// the pending claim). The child can simply claim the quest again.
@@ -348,6 +357,7 @@ let redeemPrize (data: AppData) (userId: string) (prizeId: string) (now: DateTim
     | None, _ -> Error "User not found."
     | _, None -> Error "That prize is gone!"
     | _, Some prize when not prize.active -> Error "That prize isn't available right now."
+    | Some user, Some prize when prize.forUser.IsSome && prize.forUser <> Some user.id -> Error "That prize is for someone else."
     | Some user, Some prize when user.coins < prize.cost -> Error "Not enough coins yet — keep questing!"
     | Some user, Some prize ->
         let redemption =
@@ -415,6 +425,10 @@ let deletePrize (data: AppData) (prizeId: string) : AppData =
 let addQuest (data: AppData) (quest: Quest) : AppData =
     { data with quests = data.quests @ [ quest ] }
 
+/// Parent edits a quest: same id and place in the list, past completions kept.
+let updateQuest (data: AppData) (quest: Quest) : AppData =
+    { data with quests = data.quests |> List.map (fun q -> if q.id = quest.id then quest else q) }
+
 let setQuestActive (data: AppData) (questId: string) (active: bool) : AppData =
     { data with quests = data.quests |> List.map (fun q -> if q.id = questId then { q with active = active } else q) }
 
@@ -422,3 +436,38 @@ let deleteQuest (data: AppData) (questId: string) : AppData =
     { data with
         quests = data.quests |> List.filter (fun q -> q.id <> questId)
         completions = data.completions |> List.filter (fun c -> c.questId <> questId) }
+
+// ------------------------------------------------------- kids' own rewards
+
+let wishesOf (data: AppData) = data.wishes |> Option.defaultValue []
+
+/// Prizes this child can see: everyone's, plus the ones made from their wishes.
+let prizesFor (data: AppData) (userId: string) =
+    activePrizes data |> List.filter (fun p -> p.forUser.IsNone || p.forUser = Some userId)
+
+let maxOpenWishes = 3
+
+/// A child asks for their own reward and suggests how many coins it should cost.
+let askWish (data: AppData) (userId: string) (title: string) (icon: string) (coins: int) (now: DateTime) : Result<AppData, string> =
+    let t = (if isNull title then "" else title.Trim())
+    let open' = wishesOf data |> List.filter (fun w -> w.userId = userId && w.status = "asked") |> List.length
+    if t = "" then Error "Type your reward idea first."
+    elif t.Length > 60 then Error "That's a bit long — keep it short."
+    elif coins < 1 || coins > 500 then Error "Pick between 1 and 500 coins."
+    elif open' >= maxOpenWishes then Error "You've got 3 ideas waiting. Wait for the Quest Master to answer."
+    else
+        let w = { id = sprintf "w-%s-%d" userId now.Ticks; userId = userId; title = t
+                  icon = (if String.IsNullOrWhiteSpace icon then "🎁" else icon.Trim()); askedCoins = coins
+                  status = "asked"; prizeId = None; askedAt = now.ToString("yyyy-MM-dd HH:mm") }
+        Ok { data with wishes = Some (wishesOf data @ [ w ]) }
+
+/// The parent says yes (it becomes a prize only that child sees, at `cost`) or no.
+let answerWish (data: AppData) (wishId: string) (yes: bool) (cost: int) : AppData =
+    match wishesOf data |> List.tryFind (fun w -> w.id = wishId && w.status = "asked") with
+    | None -> data
+    | Some w ->
+        let setWish w' = wishesOf data |> List.map (fun x -> if x.id = wishId then w' else x)
+        if yes then
+            let prize = { id = "p-" + w.id; title = w.title; icon = w.icon; cost = max 1 cost; active = true; forUser = Some w.userId }
+            { addPrize data prize with wishes = Some (setWish { w with status = "yes"; prizeId = Some prize.id }) }
+        else { data with wishes = Some (setWish { w with status = "no" }) }

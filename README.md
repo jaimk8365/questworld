@@ -3,20 +3,18 @@
 **▶ Play it: https://jaimk8365.github.io/questworld/**
 (hosted free on GitHub Pages; works offline after first load thanks to the service worker)
 
-A behaviour & chore RPG for Thea (10), Levi (8) and the Quest Master (parent).
+A behaviour & chore RPG for two kids and the Quest Master (parent).
 Built with **F# + Fable + Elmish + Feliz (React)** — MVU architecture, compiled to
 JavaScript, served as a mobile web app that installs to the home screen like a
 native game.
 
-## Profiles & default passwords
+## Profiles
 
-| Profile | Username | Password | Theme |
-|---|---|---|---|
-| Thea | `thea` | `sparkle` | 🐲 DragonDream — pastel dragons, sparkles |
-| Levi | `levi` | `blocks` | ⛏️ BlockCraft — pixel block world |
-| Parent | `parent` | `questmaster` | 🧭 Clean admin dashboard |
+There are two child profiles (🐲 DragonDream — pastel dragons, sparkles;
+⛏️ BlockCraft — pixel block world) and a parent profile (🧭 admin dashboard).
 
-**Change the passwords on first run**: log in as parent → Settings → Change a password.
+**Change every password on first run**: log in as parent → Settings → Change a password.
+Parent passwords need at least 6 characters, kids' at least 4.
 
 ## Running it
 
@@ -102,12 +100,12 @@ what lets the .NET test suite exercise the real game logic.
 - **Loot boxes**: 25% drop chance per completion — bonus coins, XP boosts, or a
   rare cosmetic from the child's own theme.
 - **Avatars evolve** at levels 3, 5, 8, 12, 16, 20 (egg → Legendary Queen for
-  Thea; wooden rookie → Netherite Legend for Levi).
+  the dragon child; wooden rookie → Netherite Legend for the block child).
 - **Coins** buy cosmetics in each child's themed shop; equipped cosmetics float
   around the avatar.
 - **The Arcade 🎮** (unlocks at level 3): two mini-games, both costing one
-  token (10 coins, bought in the booth). The tap-to-fly game — Thea's
-  "Sky Dance", Levi's "Cave Flight" — pays 1 coin per star/diamond caught;
+  token (10 coins, bought in the booth). The tap-to-fly game — the dragon
+  child's "Sky Dance", the block child's "Cave Flight" — pays 1 coin per star/diamond caught;
   the memory game — "Dragon Pairs" / "Miner's Match" — pays up to 8 coins for
   a clean 8-pair board. A new personal best pays +5. Payouts always net below
   the token cost so quests stay the real economy. Badges: "Game On" (first

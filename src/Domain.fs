@@ -35,6 +35,26 @@ type Reward =
     { xp: int
       coins: int }
 
+/// Which days a scheduled quest shows (Queensland state school calendar).
+type DayRule =
+    | AllDays
+    | SchoolDays
+    | Weekends
+    | SchoolHolidays
+    | PickDays of int list // 0 = Monday … 6 = Sunday
+
+/// How a finished quest is checked.
+type Checking =
+    | ParentChecks // coins after a parent approves
+    | AutoApprove // coins straight away
+    | SpotCheck // coins straight away for most; about 1 in 5 asks a parent
+
+/// Calendar-style schedule: starts on a date, optional "by" time, which days.
+type QuestSchedule =
+    { startDate: string // yyyy-MM-dd
+      time: string option // "HH:mm"
+      days: DayRule }
+
 type Quest =
     { id: string
       title: string
@@ -45,7 +65,10 @@ type Quest =
       assignedTo: string list   // user ids
       recurrence: Recurrence
       requiresApproval: bool
-      active: bool }
+      active: bool
+      // option so quests saved before scheduling still decode
+      schedule: QuestSchedule option
+      checking: Checking option }
 
 /// One record per (quest, user, period). Period key is "once",
 /// a day key ("2026-07-05") or a week key (Monday's day key).
@@ -121,7 +144,9 @@ type Prize =
       title: string
       icon: string
       cost: int
-      active: bool }
+      active: bool
+      // a reward a child asked for; only that child sees it (None = everyone)
+      forUser: string option }
 
 /// A child has spent coins on a prize; parent marks it given (or refunds).
 type Redemption =
@@ -140,6 +165,41 @@ type ArcadeScore =
       score: int
       weekKey: string }
 
+/// An "I'm bored!" challenge a child finished. Team challenges record one per child.
+type BoredDone =
+    { id: string          // idea|user|day, so the same challenge only pays once a day
+      ideaId: string
+      userId: string
+      day: string         // yyyy-MM-dd
+      teamWith: string option
+      coins: int
+      doneAt: string }
+
+/// One stretch of screen time. stop = None while it's running.
+type ScreenSession =
+    { id: string
+      userId: string
+      start: string          // yyyy-MM-dd HH:mm
+      stop: string option    // yyyy-MM-dd HH:mm
+      addedBy: string        // "child" | "parent"
+      deleted: bool
+      updatedAt: string }
+
+type ScreenLimit =
+    { userId: string
+      minutes: int }         // daily allowance
+
+/// A reward a child asks for. The parent says yes (and sets the coins) or no.
+type Wish =
+    { id: string
+      userId: string
+      title: string
+      icon: string
+      askedCoins: int
+      status: string         // "asked" | "yes" | "no"
+      prizeId: string option
+      askedAt: string }
+
 type AppData =
     { schemaVersion: int
       users: User list
@@ -152,7 +212,14 @@ type AppData =
       redemptions: Redemption list option
       // bumped on any quest/prize admin edit; sync takes the catalog
       // (quests + prizes) wholesale from the higher revision
-      catalogRev: int option }
+      catalogRev: int option
+      // "I'm bored!" button: finished challenges and when the button shows
+      bored: BoredDone list option
+      boredWhen: string option
+      // screen time + kids' own rewards
+      screen: ScreenSession list option
+      screenLimits: ScreenLimit list option
+      wishes: Wish list option } // "holidays" (default) | "weekends" | "always" | "off"
 
 /// Everything the UI needs to celebrate a completion.
 type CompletionOutcome =
