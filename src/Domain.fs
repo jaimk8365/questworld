@@ -35,6 +35,26 @@ type Reward =
     { xp: int
       coins: int }
 
+/// Which days a scheduled quest shows (Queensland state school calendar).
+type DayRule =
+    | AllDays
+    | SchoolDays
+    | Weekends
+    | SchoolHolidays
+    | PickDays of int list // 0 = Monday … 6 = Sunday
+
+/// How a finished quest is checked.
+type Checking =
+    | ParentChecks // coins after a parent approves
+    | AutoApprove // coins straight away
+    | SpotCheck // coins straight away for most; about 1 in 5 asks a parent
+
+/// Calendar-style schedule: starts on a date, optional "by" time, which days.
+type QuestSchedule =
+    { startDate: string // yyyy-MM-dd
+      time: string option // "HH:mm"
+      days: DayRule }
+
 type Quest =
     { id: string
       title: string
@@ -45,7 +65,10 @@ type Quest =
       assignedTo: string list   // user ids
       recurrence: Recurrence
       requiresApproval: bool
-      active: bool }
+      active: bool
+      // option so quests saved before scheduling still decode
+      schedule: QuestSchedule option
+      checking: Checking option }
 
 /// One record per (quest, user, period). Period key is "once",
 /// a day key ("2026-07-05") or a week key (Monday's day key).

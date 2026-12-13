@@ -37,7 +37,7 @@ let statusFor (data: AppData) (userId: string) (quest: Quest) (today: DateTime) 
 /// Active quests assigned to a user, with their status for the current period.
 let questsForUser (data: AppData) (userId: string) (today: DateTime) =
     data.quests
-    |> List.filter (fun q -> q.active && q.assignedTo |> List.contains userId)
+    |> List.filter (fun q -> q.active && q.assignedTo |> List.contains userId && Schedule.isScheduledOn q today)
     |> List.map (fun q -> q, statusFor data userId q today)
 
 let pendingApprovals (data: AppData) =
@@ -148,7 +148,7 @@ let markDone (data: AppData) (userId: string) (questId: string) (today: DateTime
             let others =
                 data.completions
                 |> List.filter (fun c -> not (c.questId = quest.id && c.userId = userId && c.periodKey = key))
-            if quest.requiresApproval then
+            if Schedule.needsApproval quest userId key then
                 let data' = { data with completions = completion PendingApproval :: others }
                 data', Some { quest = quest; reward = quest.reward; loot = None
                               levelBefore = 0; levelAfter = 0; newBadges = []
@@ -178,6 +178,15 @@ let approve (data: AppData) (completion: QuestCompletion) (rng: Random) : AppDat
                     else c)
             let data', outcome = grantRewards { data with completions = updated } completion.userId quest rng
             data', Some outcome
+
+/// Parent approves everything waiting, in one go.
+let approveAll (data: AppData) (rng: Random) : AppData * CompletionOutcome list =
+    pendingApprovals data
+    |> List.fold (fun (d, outs) (c, _) ->
+        match approve d c rng with
+        | d', Some o -> d', o :: outs
+        | d', None -> d', outs) (data, [])
+    |> fun (d, outs) -> d, List.rev outs
 
 /// Parent rejects — marked Rejected (not deleted, so sync can't resurrect
 /// the pending claim). The child can simply claim the quest again.
@@ -414,6 +423,10 @@ let deletePrize (data: AppData) (prizeId: string) : AppData =
 
 let addQuest (data: AppData) (quest: Quest) : AppData =
     { data with quests = data.quests @ [ quest ] }
+
+/// Parent edits a quest: same id and place in the list, past completions kept.
+let updateQuest (data: AppData) (quest: Quest) : AppData =
+    { data with quests = data.quests |> List.map (fun q -> if q.id = quest.id then quest else q) }
 
 let setQuestActive (data: AppData) (questId: string) (active: bool) : AppData =
     { data with quests = data.quests |> List.map (fun q -> if q.id = questId then { q with active = active } else q) }

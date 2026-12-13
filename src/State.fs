@@ -34,13 +34,63 @@ type QuestForm =
       assignThea: bool
       assignLevi: bool
       recurrence: Recurrence
-      requiresApproval: bool }
+      requiresApproval: bool
+      // calendar-style scheduling
+      editingId: string option
+      startDate: string // yyyy-MM-dd, "" = today
+      hasTime: bool
+      time: string // "HH:mm"
+      repeat: bool
+      often: string // daily | school | weekends | holidays | weekly | pick
+      pickDays: int list
+      checking: Checking }
 
 let emptyForm =
     { title = ""; description = ""; icon = "⭐"
       questType = Chore; xp = 20; coins = 8
       assignThea = true; assignLevi = true
-      recurrence = EveryDay; requiresApproval = true }
+      recurrence = EveryDay; requiresApproval = true
+      editingId = None; startDate = ""; hasTime = false; time = "08:00"
+      repeat = true; often = "daily"; pickDays = [ 0; 1; 2; 3; 4 ]
+      checking = ParentChecks }
+
+/// Fill the form from an existing quest, for editing.
+let formOfQuest (q: Quest) : QuestForm =
+    let s = q.schedule
+    let often, picks =
+        match q.recurrence, s |> Option.map (fun x -> x.days) with
+        | EveryWeek, _ -> "weekly", emptyForm.pickDays
+        | _, Some SchoolDays -> "school", emptyForm.pickDays
+        | _, Some Weekends -> "weekends", emptyForm.pickDays
+        | _, Some SchoolHolidays -> "holidays", emptyForm.pickDays
+        | _, Some (PickDays ds) -> "pick", ds
+        | _ -> "daily", emptyForm.pickDays
+    { title = q.title; description = q.description; icon = q.icon; questType = q.questType
+      xp = q.reward.xp; coins = q.reward.coins
+      assignThea = List.contains "u-thea" q.assignedTo; assignLevi = List.contains "u-levi" q.assignedTo
+      recurrence = q.recurrence; requiresApproval = q.requiresApproval
+      editingId = Some q.id
+      startDate = s |> Option.map (fun x -> x.startDate) |> Option.defaultValue ""
+      hasTime = s |> Option.bind (fun x -> x.time) |> Option.isSome
+      time = s |> Option.bind (fun x -> x.time) |> Option.defaultValue "08:00"
+      repeat = q.recurrence <> OnceOff; often = often; pickDays = picks
+      checking = Schedule.checkingOf q }
+
+/// Turn the form's repeat choices into a recurrence and a schedule.
+let scheduleOfForm (f: QuestForm) (today: DateTime) : Recurrence * QuestSchedule =
+    let start = if f.startDate.Trim() = "" then today.ToString("yyyy-MM-dd") else f.startDate.Trim()
+    let time = if f.hasTime && f.time.Trim() <> "" then Some (f.time.Trim()) else None
+    let recurrence, days =
+        if not f.repeat then OnceOff, AllDays
+        else
+            match f.often with
+            | "school" -> EveryDay, SchoolDays
+            | "weekends" -> EveryDay, Weekends
+            | "holidays" -> EveryDay, SchoolHolidays
+            | "weekly" -> EveryWeek, AllDays
+            | "pick" -> EveryDay, PickDays (f.pickDays |> List.distinct |> List.sort)
+            | _ -> EveryDay, AllDays
+    recurrence, { startDate = start; time = time; days = days }
 
 type PrizeForm =
     { title: string
@@ -108,6 +158,9 @@ type Msg =
     | CompleteQuest of string
     | DismissCelebration
     | ApproveCompletion of QuestCompletion
+    | ApproveAll
+    | EditQuest of string
+    | CancelEdit
     | RejectCompletion of QuestCompletion
     | BuyCosmetic of string
     | ToggleEquip of string
@@ -276,6 +329,18 @@ let private updateCore (msg: Msg) (model: Model) : Model * Cmd<Msg> =
         let data', _ = approve model.data completion rng
         { model with data = data' }, persist data'
 
+    | ApproveAll ->
+        let data', _ = approveAll model.data rng
+        { model with data = data' }, persist data'
+
+    | EditQuest questId ->
+        match model.data.quests |> List.tryFind (fun q -> q.id = questId) with
+        | Some q -> { model with questForm = formOfQuest q; builderMessage = None }, Cmd.none
+        | None -> model, Cmd.none
+
+    | CancelEdit ->
+        { model with questForm = emptyForm; builderMessage = None }, Cmd.none
+
     | RejectCompletion completion ->
         let data' = reject model.data completion
         { model with data = data' }, persist data'
@@ -314,20 +379,29 @@ let private updateCore (msg: Msg) (model: Model) : Model * Cmd<Msg> =
             { model with builderMessage = Some "Give the quest a title." }, Cmd.none
         elif List.isEmpty assignees then
             { model with builderMessage = Some "Assign the quest to at least one child." }, Cmd.none
+        elif f.repeat && f.often = "pick" && List.isEmpty f.pickDays then
+            { model with builderMessage = Some "Pick at least one day." }, Cmd.none
         else
+            let recurrence, schedule = scheduleOfForm f DateTime.Now
+            let existing = f.editingId |> Option.bind (fun id -> model.data.quests |> List.tryFind (fun q -> q.id = id))
             let quest =
-                { id = "q-" + string (DateTime.Now.Ticks)
+                { id = (match existing with Some q -> q.id | None -> "q-" + string (DateTime.Now.Ticks))
                   title = f.title.Trim()
                   description = f.description.Trim()
                   icon = (if f.icon.Trim() = "" then "⭐" else f.icon.Trim())
                   questType = f.questType
                   reward = { xp = max 1 f.xp; coins = max 0 f.coins }
                   assignedTo = assignees
-                  recurrence = f.recurrence
-                  requiresApproval = f.requiresApproval
-                  active = true }
-            let data' = addQuest model.data quest
-            { model with data = data'; questForm = emptyForm; builderMessage = Some (sprintf "Quest “%s” created! ✅" quest.title) },
+                  recurrence = recurrence
+                  requiresApproval = (f.checking = ParentChecks)
+                  active = (match existing with Some q -> q.active | None -> true)
+                  schedule = Some schedule
+                  checking = Some f.checking }
+            let data', verb =
+                match existing with
+                | Some _ -> updateQuest model.data quest, "saved"
+                | None -> addQuest model.data quest, "created"
+            { model with data = data'; questForm = emptyForm; builderMessage = Some (sprintf "Quest “%s” %s! ✅" quest.title verb) },
             persist data'
 
     | ToggleQuestActive (questId, active) ->

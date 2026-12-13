@@ -247,7 +247,8 @@ let main _ =
     let custom =
         { id = "q-custom"; title = "Water plants"; description = ""; icon = "🪴"
           questType = Chore; reward = { xp = 20; coins = 5 }; assignedTo = [ "u-thea" ]
-          recurrence = EveryDay; requiresApproval = false; active = true }
+          recurrence = EveryDay; requiresApproval = false; active = true
+          schedule = None; checking = None }
     let dAdd = addQuest data0 custom
     check "quest builder adds quest" (dAdd.quests |> List.exists (fun q -> q.id = "q-custom"))
     check "new quest visible to assignee" (questsForUser dAdd "u-thea" monday |> List.exists (fun (q, _) -> q.id = "q-custom"))
@@ -540,6 +541,98 @@ let main _ =
         (match deserializeSession (serializeSession session) with Ok s -> s = session | Error _ -> false)
     check "corrupt JSON is rejected gracefully"
         (match deserializeData "{ not json" with Error _ -> true | Ok _ -> false)
+
+    section "Scheduling: calendar-style quests"
+    let baseQ =
+        { id = "q-base"; title = "Water plants"; description = ""; icon = "🪴"
+          questType = Chore; reward = { xp = 20; coins = 5 }; assignedTo = [ "u-thea" ]
+          recurrence = EveryDay; requiresApproval = false; active = true
+          schedule = None; checking = None }
+    let d (y: int, m: int, dd: int) = DateTime(y, m, dd)
+    check "QLD holidays: 20 Dec 2026 is a school holiday" (Schedule.isSchoolHoliday (d (2026, 12, 20)))
+    check "QLD holidays: Fri 11 Dec 2026 is a school day" (not (Schedule.isSchoolHoliday (d (2026, 12, 11))))
+    check "QLD holidays: 26 Jan 2027 still holidays, 27 Jan back at school"
+        (Schedule.isSchoolHoliday (d (2027, 1, 26)) && not (Schedule.isSchoolHoliday (d (2027, 1, 27))))
+    check "QLD holidays: Easter break 2026 and 2027" (Schedule.isSchoolHoliday (d (2026, 4, 3)) && Schedule.isSchoolHoliday (d (2027, 4, 11)) && not (Schedule.isSchoolHoliday (d (2027, 4, 12))))
+    let sched days start = Some { startDate = start; time = None; days = days }
+    let withSched days start = { baseQ with id = "q-s"; schedule = sched days start }
+    let shown q date = Schedule.isScheduledOn q date
+    let school = withSched SchoolDays "2026-11-01"
+    check "school days: Thu 10 Dec (term) shown" (shown school (d (2026, 12, 10)))
+    check "school days: Sat 5 Dec hidden" (not (shown school (d (2026, 12, 5))))
+    check "school days: Mon 14 Dec (holidays) hidden" (not (shown school (d (2026, 12, 14))))
+    let wknd = withSched Weekends "2026-11-01"
+    check "weekends: Saturday shown, Monday hidden" (shown wknd (d (2026, 12, 5)) && not (shown wknd (d (2026, 12, 7))))
+    let hols = withSched SchoolHolidays "2026-11-01"
+    check "school holidays: Mon 14 Dec shown, Thu 10 Dec hidden" (shown hols (d (2026, 12, 14)) && not (shown hols (d (2026, 12, 10))))
+    let picked = withSched (PickDays [ 0; 2 ]) "2026-11-01"
+    check "pick days: Monday and Wednesday only" (shown picked (d (2026, 12, 7)) && shown picked (d (2026, 12, 9)) && not (shown picked (d (2026, 12, 8))))
+    let later = withSched AllDays "2026-12-20"
+    check "starts on its start date, not before" (not (shown later (d (2026, 12, 19))) && shown later (d (2026, 12, 20)))
+    check "old quests without a schedule always show" (shown baseQ (d (2026, 12, 5)))
+    let dSched = addQuest data0 school
+    check "questsForUser hides a school-days quest in the holidays"
+        (not (questsForUser dSched "u-thea" (d (2026, 12, 14)) |> List.exists (fun (q, _) -> q.id = "q-s")))
+    check "questsForUser shows it on a school day"
+        (questsForUser dSched "u-thea" (d (2026, 12, 10)) |> List.exists (fun (q, _) -> q.id = "q-s"))
+    let oneOff = { baseQ with id = "q-once"; recurrence = OnceOff; schedule = Some { startDate = "2026-12-14"; time = Some "16:00"; days = AllDays } }
+    check "one-off quest shows from its date" (shown oneOff (d (2026, 12, 14)) && not (shown oneOff (d (2026, 12, 13))))
+    check "time shows as 4:00pm" (Schedule.timeLabel oneOff = Some "4:00pm")
+
+    section "Checking: auto, spot check, parent"
+    let auto = { baseQ with id = "q-auto"; requiresApproval = true; checking = Some AutoApprove }
+    let dA, _ = markDone (addQuest data0 auto) "u-thea" "q-auto" monday rng
+    check "auto-approve completes straight away" (statusFor dA "u-thea" auto monday = Completed)
+    let parent = { baseQ with id = "q-parent"; requiresApproval = false; checking = Some ParentChecks }
+    let dP, _ = markDone (addQuest data0 parent) "u-thea" "q-parent" monday rng
+    check "I-check-it waits for a parent" (statusFor dP "u-thea" parent monday = PendingApproval)
+    let legacy = { baseQ with id = "q-legacy"; requiresApproval = true; checking = None }
+    let dL, _ = markDone (addQuest data0 legacy) "u-thea" "q-legacy" monday rng
+    check "old quests still use their approval tick" (statusFor dL "u-thea" legacy monday = PendingApproval)
+    let spot = { baseQ with id = "q-spot"; checking = Some SpotCheck }
+    let checks = [ for i in 0 .. 199 -> Schedule.needsApproval spot "u-thea" (sprintf "2026-%02d-%02d" (1 + i / 28) (1 + i % 28)) ]
+    let asked = checks |> List.filter id |> List.length
+    check (sprintf "spot check asks about 1 in 5 (%d of 200)" asked) (asked >= 20 && asked <= 70)
+    check "spot check gives the same answer on every device"
+        (Schedule.needsApproval spot "u-thea" "2026-12-14" = Schedule.needsApproval spot "u-thea" "2026-12-14")
+
+    section "Approve all"
+    let pq1 = { baseQ with id = "q-p1"; checking = Some ParentChecks; reward = { xp = 10; coins = 4 } }
+    let pq2 = { baseQ with id = "q-p2"; checking = Some ParentChecks; reward = { xp = 10; coins = 6 }; assignedTo = [ "u-thea"; "u-levi" ] }
+    let dQ = addQuest (addQuest data0 pq1) pq2
+    let dQ1, _ = markDone dQ "u-thea" "q-p1" monday rng
+    let dQ2, _ = markDone dQ1 "u-thea" "q-p2" monday rng
+    let dQ3, _ = markDone dQ2 "u-levi" "q-p2" monday rng
+    check "three waiting" (List.length (pendingApprovals dQ3) = 3)
+    let coinsOf dd uid = (dd.users |> List.find (fun u -> u.id = uid)).coins
+    let dAll, outcomes = approveAll dQ3 rng
+    check "approve all clears the list" (List.isEmpty (pendingApprovals dAll))
+    check "approve all pays everyone" (coinsOf dAll "u-thea" = coinsOf dQ3 "u-thea" + 10 && coinsOf dAll "u-levi" = coinsOf dQ3 "u-levi" + 6)
+    check "approve all reports each one" (List.length outcomes = 3)
+
+    section "Editing quests"
+    let dE = addQuest data0 baseQ
+    let dE1, _ = markDone dE "u-thea" "q-base" monday rng
+    let edited = { baseQ with title = "Water the veggie patch"; schedule = sched Weekends "2026-12-01"; reward = { xp = 30; coins = 7 } }
+    let dE2 = updateQuest dE1 edited
+    let q' = dE2.quests |> List.find (fun q -> q.id = "q-base")
+    check "edit changes title, reward and schedule" (q'.title = "Water the veggie patch" && q'.reward.coins = 7 && q'.schedule = edited.schedule)
+    check "edit keeps the quest in the same place" (List.length dE2.quests = List.length dE.quests)
+    check "edit keeps past completions" (List.length dE2.completions = List.length dE1.completions)
+    check "editing an unknown quest changes nothing" (updateQuest dE { baseQ with id = "nope" } = dE)
+
+    section "Safer passwords"
+    let parentId = (data0.users |> List.find (fun u -> u.role = Parent)).id
+    check "parent password needs 6 characters" (match changePassword data0 parentId "abc12" with Error _ -> true | Ok _ -> false)
+    check "parent password of 6 is fine" (match changePassword data0 parentId "abc123" with Ok _ -> true | Error _ -> false)
+    check "kids' passwords need 4 characters" (match changePassword data0 "u-thea" "abc" with Error _ -> true | Ok _ -> false)
+
+    section "Saving: new quest settings round-trip, old saves still load"
+    let rich = addQuest (addQuest data0 oneOff) { picked with checking = Some SpotCheck }
+    check "schedule and checking survive saving"
+        (match deserializeData (serializeData rich) with Ok r -> r = rich | Error _ -> false)
+    let oldJson = (serializeData data0).Replace("\"schedule\":null,", "").Replace("\"checking\":null,", "")
+    check "a save from before this update still loads" (match deserializeData oldJson with Ok r -> r.quests.Length = data0.quests.Length | Error e -> (printfn "  %s" e; false))
 
     // -------------------------------------------------------------- done
     printfn "\n=========================="

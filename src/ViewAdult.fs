@@ -142,6 +142,12 @@ let private approvalsTab (model: Model) dispatch =
         prop.className "admin-section"
         prop.children [
             Html.h3 [ prop.className "admin-title"; prop.text "Waiting for approval" ]
+            if List.length pending > 1 then
+                Html.button [
+                    prop.className "btn btn-primary"
+                    prop.text (sprintf "Approve all %d" (List.length pending))
+                    prop.onClick (fun _ -> dispatch ApproveAll)
+                ]
             if List.isEmpty pending then
                 Html.p [ prop.className "empty-note"; prop.text "Nothing waiting — all caught up! ✨" ]
             for (completion, quest) in pending do
@@ -285,13 +291,32 @@ let private questTypeName = function
 let private recurrenceName = function
     | OnceOff -> "One-off" | EveryDay -> "Every day" | EveryWeek -> "Every week"
 
+let private dayLetters = [ "Mon"; "Tue"; "Wed"; "Thu"; "Fri"; "Sat"; "Sun" ]
+
+let private checkingName = function
+    | ParentChecks -> "I check it" | AutoApprove -> "Auto-approve" | SpotCheck -> "Spot check"
+
+/// "School days · by 8:00am · spot check" style summary for the quest list.
+let private scheduleSummary (q: Quest) =
+    let when' =
+        match q.recurrence, q.schedule |> Option.map (fun s -> s.days) with
+        | OnceOff, _ -> (match q.schedule with Some s -> "One-off from " + s.startDate | None -> "One-off")
+        | EveryWeek, _ -> "Once a week"
+        | _, Some SchoolDays -> "School days"
+        | _, Some Weekends -> "Weekends"
+        | _, Some SchoolHolidays -> "School holidays"
+        | _, Some (PickDays ds) -> ds |> List.map (fun d -> dayLetters.[d]) |> String.concat " "
+        | _ -> "Every day"
+    let time = match Schedule.timeLabel q with Some t -> " · by " + t | None -> ""
+    sprintf "%s%s · %s" when' time ((checkingName (Schedule.checkingOf q)).ToLower())
+
 let private builderTab (model: Model) dispatch =
     let f = model.questForm
     let set form = dispatch (FormChanged form)
     Html.div [
         prop.className "admin-section"
         prop.children [
-            Html.h3 [ prop.className "admin-title"; prop.text "Create a quest" ]
+            Html.h3 [ prop.className "admin-title"; prop.text (if f.editingId.IsSome then "Edit quest" else "Create a quest") ]
             Html.div [
                 prop.className "builder-form"
                 prop.children [
@@ -319,15 +344,62 @@ let private builderTab (model: Model) dispatch =
                             set { f with questType = t })
                         prop.children [ for t in [ Daily; Weekly; Behaviour; Chore; Bonus ] ->
                                           Html.option [ prop.value (questTypeName t); prop.text (questTypeName t) ] ] ])
-                    field "Repeats" (Html.select [
+                    field "Starts" (Html.input [
+                        prop.className "input input-short"; prop.type' "date"
+                        prop.value (if f.startDate = "" then DateTime.Now.ToString("yyyy-MM-dd") else f.startDate)
+                        prop.onChange (fun (v: string) -> set { f with startDate = v }) ])
+                    Html.div [
+                        prop.className "check-row"
+                        prop.children [
+                            Html.label [ prop.children [
+                                Html.input [ prop.type' "checkbox"; prop.isChecked f.hasTime
+                                             prop.onChange (fun (b: bool) -> set { f with hasTime = b }) ]
+                                Html.span [ prop.text " By a set time" ] ] ]
+                            if f.hasTime then
+                                Html.input [ prop.className "input input-short"; prop.type' "time"; prop.value f.time
+                                             prop.ariaLabel "Time"
+                                             prop.onChange (fun (v: string) -> set { f with time = v }) ]
+                            Html.label [ prop.children [
+                                Html.input [ prop.type' "checkbox"; prop.isChecked f.repeat
+                                             prop.onChange (fun (b: bool) -> set { f with repeat = b }) ]
+                                Html.span [ prop.text " Repeat" ] ] ]
+                        ]
+                    ]
+                    if f.repeat then
+                        field "How often" (Html.select [
+                            prop.className "input"
+                            prop.value f.often
+                            prop.onChange (fun (v: string) -> set { f with often = v })
+                            prop.children [
+                                for (v, t) in [ "daily", "Every day"; "school", "School days (QLD term time)"; "weekends", "Weekends"
+                                                "holidays", "School holidays"; "weekly", "Once a week"; "pick", "Pick days" ] ->
+                                    Html.option [ prop.value v; prop.text t ] ] ])
+                    if f.repeat && f.often = "pick" then
+                        Html.div [
+                            prop.className "check-row"
+                            prop.ariaLabel "Days"
+                            prop.children [
+                                for i in 0 .. 6 ->
+                                    let on = List.contains i f.pickDays
+                                    Html.button [
+                                        prop.className (if on then "btn btn-tiny btn-primary" else "btn btn-tiny")
+                                        prop.ariaPressed on
+                                        prop.text dayLetters.[i]
+                                        prop.onClick (fun _ ->
+                                            set { f with pickDays = (if on then f.pickDays |> List.filter ((<>) i) else i :: f.pickDays) }) ] ] ]
+                    field "Checking" (Html.select [
                         prop.className "input"
-                        prop.value (recurrenceName f.recurrence)
+                        prop.value (checkingName f.checking)
                         prop.onChange (fun (v: string) ->
-                            let r = match v with
-                                    | "One-off" -> OnceOff | "Every week" -> EveryWeek | _ -> EveryDay
-                            set { f with recurrence = r })
-                        prop.children [ for r in [ EveryDay; EveryWeek; OnceOff ] ->
-                                          Html.option [ prop.value (recurrenceName r); prop.text (recurrenceName r) ] ] ])
+                            let c = match v with "Auto-approve" -> AutoApprove | "Spot check" -> SpotCheck | _ -> ParentChecks
+                            set { f with checking = c })
+                        prop.children [ for c in [ ParentChecks; SpotCheck; AutoApprove ] ->
+                                          Html.option [ prop.value (checkingName c); prop.text (checkingName c) ] ] ])
+                    Html.p [ prop.className "empty-note"
+                             prop.text (match f.checking with
+                                        | ParentChecks -> "Coins after you approve it."
+                                        | SpotCheck -> "Coins straight away. About 1 in 5 asks you to check."
+                                        | AutoApprove -> "Coins straight away. Best for quick jobs.") ]
                     field "XP reward" (Html.input [
                         prop.className "input input-short"; prop.type' "number"
                         prop.value (string f.xp)
@@ -347,19 +419,22 @@ let private builderTab (model: Model) dispatch =
                                 Html.input [ prop.type' "checkbox"; prop.isChecked f.assignLevi
                                              prop.onChange (fun (b: bool) -> set { f with assignLevi = b }) ]
                                 Html.span [ prop.text " Levi" ] ] ]
-                            Html.label [ prop.children [
-                                Html.input [ prop.type' "checkbox"; prop.isChecked f.requiresApproval
-                                             prop.onChange (fun (b: bool) -> set { f with requiresApproval = b }) ]
-                                Html.span [ prop.text " Needs my approval" ] ] ]
                         ]
                     ]
                     match model.builderMessage with
                     | Some m -> Html.div [ prop.className "builder-message"; prop.text m ]
                     | None -> Html.none
-                    Html.button [
-                        prop.className "btn btn-primary"
-                        prop.text "Create quest"
-                        prop.onClick (fun _ -> dispatch SubmitQuest)
+                    Html.div [
+                        prop.className "check-row"
+                        prop.children [
+                            Html.button [
+                                prop.className "btn btn-primary"
+                                prop.text (if f.editingId.IsSome then "Save changes" else "Create quest")
+                                prop.onClick (fun _ -> dispatch SubmitQuest)
+                            ]
+                            if f.editingId.IsSome then
+                                Html.button [ prop.className "btn"; prop.text "Cancel"; prop.onClick (fun _ -> dispatch CancelEdit) ]
+                        ]
                     ]
                 ]
             ]
@@ -376,12 +451,17 @@ let private builderTab (model: Model) dispatch =
                                     prop.children [
                                         Html.div [ prop.className "qa-title"; prop.text quest.title ]
                                         Html.div [ prop.className "qa-sub"
-                                                   prop.text (sprintf "%s · %s · +%d XP · %s"
+                                                   prop.text (sprintf "%s · %s · +%d XP · %d coins"
                                                                 (questTypeName quest.questType)
-                                                                (recurrenceName quest.recurrence)
+                                                                (scheduleSummary quest)
                                                                 quest.reward.xp
-                                                                (if quest.requiresApproval then "needs approval" else "auto-approve")) ]
+                                                                quest.reward.coins) ]
                                     ]
+                                ]
+                                Html.button [
+                                    prop.className "btn btn-tiny"
+                                    prop.text "Edit"
+                                    prop.onClick (fun _ -> dispatch (EditQuest quest.id))
                                 ]
                                 Html.button [
                                     prop.className "btn btn-tiny"

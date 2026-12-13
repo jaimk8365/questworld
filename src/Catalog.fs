@@ -91,7 +91,8 @@ let private q id title desc icon qtype xp coins assignees recurrence approval =
     { id = id; title = title; description = desc; icon = icon
       questType = qtype; reward = { xp = xp; coins = coins }
       assignedTo = assignees; recurrence = recurrence
-      requiresApproval = approval; active = true }
+      requiresApproval = approval; active = true
+      schedule = None; checking = None }
 
 let bothKids = [ "u-thea"; "u-levi" ]
 

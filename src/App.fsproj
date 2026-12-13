@@ -5,6 +5,7 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="Domain.fs" />
+    <Compile Include="Schedule.fs" />
     <Compile Include="Merge.fs" />
     <Compile Include="Progression.fs" />
     <Compile Include="Auth.fs" />

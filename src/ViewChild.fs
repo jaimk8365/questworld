@@ -44,6 +44,9 @@ let private questCard (theme: ProfileTheme) (quest: Quest, status: QuestStatus) 
                 prop.className "q-info"
                 prop.children [
                     Html.div [ prop.className "q-title"; prop.text quest.title ]
+                    match Schedule.timeLabel quest with
+                    | Some t -> Html.div [ prop.className "q-desc"; prop.text ("⏰ by " + t) ]
+                    | None -> Html.none
                     if quest.description <> "" then
                         Html.div [ prop.className "q-desc"; prop.text quest.description ]
                     rewardChips quest.reward
